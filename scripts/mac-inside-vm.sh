@@ -7,7 +7,7 @@ test -s $W/root.squashfs
 umount -l $W/sq $M/mnt 2>/dev/null || true
 rm -rf $M; mkdir -p $M/{mnt,esp/EFI/BOOT,esp/foxbat} $W/sq
 mount -o ro,loop $W/root.squashfs $W/sq
-trap 'umount -Rl $M/mnt 2>/dev/null; umount -l $W/sq 2>/dev/null || true' EXIT
+trap 'umount -Rl $M/mnt 2>/dev/null || true; umount -l $W/sq 2>/dev/null || true' EXIT
 echo "== system"
 used=$(du -sxm --apparent-size $W/sq | cut -f1); inodes=$(find $W/sq -xdev | wc -l)
 truncate -s $(( used + inodes / 256 + 1400 ))M $M/root.img
