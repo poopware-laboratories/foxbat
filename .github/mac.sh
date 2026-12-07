@@ -29,6 +29,7 @@ in_ bash /usr/foxbat/mac-inside-vm.sh "$rel"
 M=$R/usr/foxbat/tmp/image/mac
 for d in esp esp-source; do mkdir -p "$M/$d/m1n1"; cp "$here/mac/stage2.bin" "$M/$d/m1n1/boot.bin"; done
 echo "== package"
+for i in "$M"/*.img; do e2fsck -fn "$i"; done
 stat -c '%n %s' "$M"/*.img
 (cd "$M" && python3 -I - "$new" <<'P'
 import os, sys, zipfile

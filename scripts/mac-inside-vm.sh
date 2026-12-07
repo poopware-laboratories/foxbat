@@ -12,7 +12,7 @@ echo "== system"
 used=$(du -sxm --apparent-size $W/sq | cut -f1); inodes=$(find $W/sq -xdev | wc -l)
 truncate -s $(( used + inodes / 256 + 1400 ))M $M/root.img
 mkfs.ext4 -qF -m 1 -N $(( inodes + 100000 )) -L FOXBAT $M/root.img
-mount -o loop,discard $M/root.img $M/mnt
+mount -o loop $M/root.img $M/mnt
 R=$M/mnt
 cp -a $W/sq/. $R/
 rm -rf $R/lib/modules/*; cp -a /lib/modules/$rel $R/lib/modules/; rm -f $R/lib/modules/$rel/{build,source}
@@ -34,7 +34,7 @@ mkdir -p $R/mnt/mesa; mount --bind $P $R/mnt/mesa
 echo 'media-libs/mesa::foxbat **' > $R/etc/portage/package.accept_keywords/mesa-mac
 mkdir -p $R/etc/portage/package.mask; echo 'media-libs/mesa::gentoo' > $R/etc/portage/package.mask/mesa-mac
 cp $P/package.use $R/etc/portage/package.use/mesa-mac
-portage() { chroot $R /usr/bin/env -i PATH=/usr/bin:/usr/sbin:/bin:/sbin HOME=/root PKGDIR=/mnt/mesa PORTAGE_TMPDIR=/usr/foxbat/tmp BINPKG_FORMAT=gpkg FEATURES="binpkg-multi-instance -sandbox -usersandbox -pid-sandbox -network-sandbox -ipc-sandbox" "$@"; }
+portage() { chroot $R /usr/bin/env -i PATH=/usr/bin:/usr/sbin:/bin:/sbin HOME=/root PKGDIR=/mnt/mesa PORTAGE_TMPDIR=/usr/foxbat/tmp BINPKG_FORMAT=gpkg FEATURES="binpkg-multi-instance -mount-sandbox -sandbox -usersandbox -pid-sandbox -network-sandbox -ipc-sandbox" "$@"; }
 portage emaint binhost --fix        # writes the list of what's there
 portage emerge --color=n --oneshot --nodeps --usepkgonly --getbinpkg=n media-libs/vulkan-loader "media-libs/mesa::foxbat"
 umount $R/mnt/mesa; rmdir $R/mnt/mesa
@@ -61,8 +61,13 @@ files=$(for f in $R/usr/bin/cras $R/usr/bin/cras_test_client $R/usr/lib64/libcra
 /usr/libexec/foxbat/any-page-size $files
 test -x $R/usr/libexec/foxbat/pages-4k; test -x $R/usr/libexec/foxbat/mac-init; test -x $R/usr/libexec/foxbat/mac-profile; rm -f $R/etc/foxbat/{mac,device}; grep -q pages-4k $R/etc/init/ui.override
 df -h $R | tail -n 1
-umount $R; umount $W/sq; rm $W/root.squashfs
-e2fsck -fy $M/root.img >/dev/null || [ $? -le 1 ]
+fstrim $R || true
+# A program that's still running in there, such as one Portage started, would keep writing to the picture after it's unmounted.
+for p in /proc/[0-9]*; do case "$(readlink $p/root || true)" in $R|$R/*) echo "still running: $(tr '\0' ' ' < $p/cmdline)"; kill "${p#/proc/}" || true ;; esac; done
+sync; umount $R; umount $W/sq; rm $W/root.squashfs
+for _ in $(seq 30); do [ -n "$(losetup -j $M/root.img)" ] || break; sleep 1; done
+[ -z "$(losetup -j $M/root.img)" ] || { echo "The picture of the system is still in use:"; losetup -j $M/root.img; grep -l loop /proc/[0-9]*/mounts | while read -r m; do grep -q "$(losetup -nO NAME -j $M/root.img)" "$m" && tr '\0' ' ' < "${m%/mounts}/cmdline" && echo; done; exit 1; }
+e2fsck -fn $M/root.img
 echo "== the rest"
 truncate -s 16M $M/oem.img; mkfs.ext4 -qFL OEM $M/oem.img
 truncate -s 64M $M/state.img; mkfs.ext4 -qFL FOXBAT-NEW $M/state.img        # the first start replaces it with one that fills its space
