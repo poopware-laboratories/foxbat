@@ -147,7 +147,7 @@ def choose_apps(apps):
     text = re.sub(r'(?m)^# Foxbat installer:.*\n(?:.+\n)*', "", text)
     text = re.sub(r'(?m)^FEATURES="\$\{FEATURES\} getbinpkg"\n', "", text)
     text = re.sub(r'(?m)^MAKEOPTS=.*\n', "", text)
-    jobs = max(1, min(os.cpu_count() or 1, os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") // (2 * GIB)))
+    jobs = max(1, min(os.cpu_count() or 1, os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") // (GIB * 3 // 2)))
     text += f'# Foxbat installer:\nMAKEOPTS="-j{jobs}"\n'
     if apps == "ready":
         text += 'FEATURES="${FEATURES} getbinpkg"\n'

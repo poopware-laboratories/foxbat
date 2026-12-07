@@ -5,7 +5,7 @@
 those into launcher icons. `serve` listens on localhost and starts the app when its icon is
 clicked. The address contains a secret, so ordinary web pages cannot start programs.
 """
-import configparser, glob, hashlib, html, json, os, re, secrets, shlex, shutil, subprocess, sys, tempfile, threading, time, zlib, struct
+import configparser, fcntl, glob, hashlib, html, json, os, re, secrets, shlex, shutil, subprocess, sys, tempfile, threading, time, zlib, struct
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = 7025
@@ -20,6 +20,9 @@ SKIP = re.compile(r"^(foot|foot-server|footclient|xfce4-about|org\.xfce\.mousepa
 NO_PHONE = {"phone_hub": {"allowed": False}, "phone_hub_notifications": {"allowed": False}, "phone_hub_camera_roll": {"allowed": False},
             "phone_hub_task_continuation": {"allowed": False}, "easy_unlock": {"allowed": False}, "tether": {"allowed": False},
             "wifi_sync": {"allowed": False}, "eche": {"allowed": False}, "multidevice": {"sms_connect_allowed": False}, "nearby_sharing": {"allowed": False, "enabled": False}}
+
+# The launcher would find the whole computer's files, through My files. The Files app can still search them.
+SEARCH = {"file_search_enabled": False, "help_search_enabled": False, "play_store_search_enabled": False}
 
 
 def secret():
@@ -139,6 +142,8 @@ def icon(e, out):
 
 
 def generate():
+    lock = open("/run/foxbat-apps.lock", "w")      # Hangar and the watcher both do this
+    fcntl.flock(lock, fcntl.LOCK_EX)
     os.makedirs(os.path.dirname(SECRET), exist_ok=True)
     if not os.path.exists(SECRET):
         fd = os.open(SECRET, os.O_WRONLY | os.O_CREAT, 0o640)

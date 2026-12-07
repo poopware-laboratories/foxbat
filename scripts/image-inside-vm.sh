@@ -1,6 +1,6 @@
 #!/bin/bash
-# Runs inside Foxbat. Makes an install disk from the running system, without anything personal.
-# Usage: image-inside-vm.sh VERSION KERNEL     Output: /usr/foxbat/tmp/image/foxbat.img
+# Runs inside Foxbat. Makes an install disc from the running system, without anything personal.
+# Usage: image-inside-vm.sh VERSION KERNEL     Output: /usr/foxbat/tmp/image/foxbat.iso
 set -euo pipefail
 version=$1 kernel=$2
 W=/usr/foxbat/tmp/image
@@ -44,24 +44,29 @@ rm -f $W/root.squashfs
 mksquashfs $R $W/root.squashfs -noappend -comp zstd -Xcompression-level 15 -b 1M -xattrs-exclude '^security.selinux' -no-progress 2>&1 | grep -E "Filesystem size|Number of inodes|^FATAL" || true
 test -s $W/root.squashfs
 [ -n "${ONLY_SYSTEM:-}" ] && exit
-echo "== disk"
-esp=160 root=$(( ($(stat -c %s $W/root.squashfs) + 1048575) / 1048576 ))
-truncate -s $(( esp + root + 4 ))M $W/foxbat.img
-uuid=$(cat /proc/sys/kernel/random/uuid) start=$(( 1 + esp ))       # in MB
-sgdisk -a 2048 -n 1:2048:+${esp}M -t 1:ef00 -c 1:FOXBAT-EFI -n 2:$(( start * 2048 )):+${root}M -t 2:8300 -c 2:FOXBAT-INSTALL -u 2:$uuid $W/foxbat.img
-sgdisk -p $W/foxbat.img | tail -n 3
-rm -f $W/esp.img; truncate -s ${esp}M $W/esp.img; mkfs.vfat -F 32 -n FOXBAT-EFI $W/esp.img >/dev/null
-mkdir -p $W/esp; mount -o loop $W/esp.img $W/esp
-mkdir -p $W/esp/EFI/BOOT $W/esp/foxbat
-cp "$B/BOOTAA64.EFI" $W/esp/EFI/BOOT/; cp "$B/vmlinuz" $W/esp/foxbat/
-cat > $W/esp/foxbat/grub.cfg <<C
+echo "== ISO"
+# Starts from a disc, a virtual disc, or a USB stick it was copied to as is.
+I=$W/iso; rm -rf $I $W/ird; mkdir -p $I/foxbat $W/ird
+mv $W/root.squashfs $I/foxbat/
+cp "$B/vmlinuz" $I/foxbat/
+gcc -static -O2 -Wall -o $W/ird/init $R/usr/src/foxbat/iso-init.c; strip $W/ird/init
+cp /lib/modules/$rel/kernel/drivers/{cdrom/cdrom,scsi/sr_mod}.ko $W/ird/
+mkdir $W/ird/dev; mknod $W/ird/dev/console c 5 1
+(cd $W/ird && find . | cpio -o -H newc --quiet | gzip -9) > $I/foxbat/initrd
+cat > $I/foxbat/grub.cfg <<C
 set timeout_style=hidden
 set timeout=1
 menuentry "Install Foxbat $version" {
-	linux /foxbat/vmlinuz root=PARTUUID=$uuid rootfstype=squashfs ro rootwait init=/usr/libexec/foxbat/installer/init console=ttyAMA0,115200 console=tty1 quiet loglevel=3 arm64.nopauth enforcing=0
+	linux /foxbat/vmlinuz console=ttyAMA0,115200 console=tty1 quiet loglevel=3 arm64.nopauth enforcing=0
+	initrd /foxbat/initrd
 }
 C
-umount $W/esp
-dd if=$W/esp.img of=$W/foxbat.img bs=1M seek=1 conv=notrunc status=none
-dd if=$W/root.squashfs of=$W/foxbat.img bs=1M seek=$start conv=notrunc status=none
-ls -lh $W/foxbat.img
+printf 'search --no-floppy --file /foxbat/root.squashfs --set=root\nset prefix=($root)/foxbat\n' > $W/early.cfg
+rm -f $W/esp.img; truncate -s 16M $W/esp.img; mkfs.vfat -n FOXBAT-EFI $W/esp.img >/dev/null
+grub-mkimage -O arm64-efi -p /foxbat -c $W/early.cfg -o $W/BOOTAA64.EFI $mods iso9660
+mkdir -p $W/esp; mount -o loop $W/esp.img $W/esp; mkdir -p $W/esp/EFI/BOOT; cp $W/BOOTAA64.EFI $W/esp/EFI/BOOT/; umount $W/esp
+xorriso -as mkisofs -quiet -o $W/foxbat.iso -V FOXBAT -R -J -iso-level 3 -partition_offset 16 \
+	-append_partition 2 C12A7328-F81F-11D2-BA4B-00A0C93EC93B $W/esp.img -appended_part_as_gpt \
+	-e --interval:appended_partition_2:all:: -no-emul-boot $I
+rm -rf $I
+ls -lh $W/foxbat.iso

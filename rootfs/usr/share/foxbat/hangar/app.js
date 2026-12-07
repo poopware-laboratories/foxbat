@@ -34,7 +34,7 @@ const size = n => n > 1e9 ? (n / 1e9).toFixed(1) + " GB" : n > 1e6 ? Math.round(
 const pages = {
   async ""() {
     const h = await get("api/home");
-    if (!h.counts.flatpak && !h.counts.gentoo) return [el("h1", {}, "Getting the list of apps"), el("p", {class: "note"}, "This takes a minute the first time, and needs the internet."), setTimeout(() => location.hash.length < 3 && draw(), 5000) && null];
+    if (!h.counts.flatpak) return [el("h1", {}, "Getting the list of apps"), el("p", {class: "note"}, "This takes a minute the first time, and needs the internet."), setTimeout(() => location.hash.length < 3 && draw(), 5000) && null];
     return [el("h1", {}, "Discover"),
       el("div", {class: "hero"}, h.hero.map(a => el("a", {href: link(a)}, el("img", {class: "shot", src: a.picture, alt: ""}), el("div", {class: "app"}, icon(a), el("div", {}, el("b", {}, a.name), el("span", {}, a.summary)))))),
       h.rows.filter(r => r.apps.length).map(r => [el("h2", {}, r.title, r.category && el("a", {href: "#/category/" + r.category}, "See all")), grid(r.apps)]),

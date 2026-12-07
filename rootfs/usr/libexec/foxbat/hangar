@@ -502,11 +502,21 @@ def make_secret():
         return f.read().strip()
 
 
+def keep_looking():
+    """Look for apps and updates once a day, and more often until it has worked: there may be no internet at first."""
+    wait = 30
+    while True:
+        new = not os.path.exists(APPSTREAM) or not updates()
+        if new or time.time() - updates().get("at", 0) > 86400:
+            jobs.add("look", "look", "Updates")
+        time.sleep(wait if new else 3600)
+        wait = min(wait * 2, 900)
+
+
 if __name__ == "__main__":
     SECRET_VALUE = make_secret()
     if sys.argv[1:] != ["secret"]:
         os.makedirs(CACHE, exist_ok=True)
         threading.Thread(target=catalog.load, daemon=True).start()
-        if not os.path.exists(APPSTREAM) or not updates():
-            jobs.add("look", "look", "Updates")
+        threading.Thread(target=keep_looking, daemon=True).start()
         ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()

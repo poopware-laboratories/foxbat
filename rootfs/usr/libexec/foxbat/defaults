@@ -53,6 +53,7 @@ def preferences():
         "privacy_sandbox": {"m1": {"topics_enabled": False, "fledge_enabled": False, "ad_measurement_enabled": False}},
         "enable_do_not_track": True,
         **launchd.NO_PHONE,
+        "launcher": {"search_category_control_status": launchd.SEARCH},
         "auto_hide_behavior": "Never", "auto_hide_behavior_local": "Never",
     }
 
