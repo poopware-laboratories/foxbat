@@ -84,7 +84,7 @@ You need at least 24 GB of disk space.
 |---|---|
 | `foxbat install krita` | Installs an app, ready-made if possible |
 | `foxbat compile krita` | Builds it on your computer instead |
-| `foxbat update` | Looks for updates |
+| `foxbat update` | Updates everything except ChromiumOS |
 | `foxbat doctor` | Finds and fixes problems |
 | `foxbat kernel` | Shows and changes kernels |
 | `foxbat tune` | Sets the compiler up for your processor (experimental) |
