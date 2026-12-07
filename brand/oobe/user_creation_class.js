@@ -12,15 +12,15 @@ export class UserCreation extends UserCreationScreenElementBase {
   defaultUIStep() { return UserCreationUIState.CREATE; }
   get UI_STEPS() { return UserCreationUIState; }
   ready() { super.ready(); this.initializeLoginScreen("UserCreationScreen"); }
-  getOobeUIInitialState() { return OobeUiState.USER_CREATION; }
+  getOobeUIInitialState() { return OobeUiState.GAIA_SIGNIN; }
   onBeforeShow() { super.onBeforeShow(); this.clear_(); }
   onBeforeHide() { super.onBeforeHide(); this.clear_(); }
   clear_() { this.userName_ = ""; this.password_ = ""; this.confirm_ = ""; this.error_ = ""; this.busy_ = false; this.show_ = false; }
   passwordType_(show) { return show ? "text" : "password"; }
   onShow_(e) { this.show_ = e.target.checked; }
   setIsBackButtonVisible(v) { this.isBackButtonVisible_ = v; }
-  // Google enrollment and child accounts do not exist in Foxbat.
-  setDefaultStep() { Oobe.getInstance().setOobeUiState(OobeUiState.USER_CREATION); this.setUIStep(UserCreationUIState.CREATE); }
+  // Google enrollment and child accounts do not exist in Foxbat. (With GAIA_SIGNIN there's no button for enrollment.)
+  setDefaultStep() { Oobe.getInstance().setOobeUiState(OobeUiState.GAIA_SIGNIN); this.setUIStep(UserCreationUIState.CREATE); }
   setTriageStep() { this.setDefaultStep(); }
   setChildSetupStep() { this.setDefaultStep(); }
   cancel() { if (this.isBackButtonVisible_) this.onBackClicked_(); }

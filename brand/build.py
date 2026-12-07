@@ -92,6 +92,7 @@ def packs():
         pak = Pak(STOCK / "opt/google/chrome" / name)
         if name == "resources.pak":
             local_accounts(pak)
+            settings(pak)
         pak.save(dest(f"opt/google/chrome/{name}"))
 
 
@@ -153,18 +154,23 @@ def local_accounts(pak):
     print("local account page installed")
 
 
+def settings(pak):
+    """Leave out the page for Android phones, which need a Google account."""
+    rid = find(pak, b'"os-settings-menu"', b"multidevicePageTitle")
+    old, comp = pak.get(rid)
+    new, n = re.subn(rb'\{section:Section\.kMultiDevice,path:`[^`]*`,icon:"os-settings:connected-devices",label:[^{}]*?,sublabel:this\.multideviceMenuItemDescription_\},?', b"", old)
+    assert n == 1, n
+    pak.put(rid, new, comp)
+
+
 def splash():
     a = "usr/share/chromeos-assets"
     font = str(next(STOCK.glob("NotoSans-Bold.ttf"), None) or next((STOCK / "usr/share/fonts").rglob("NotoSans-Bold.ttf")))  # open font from ChromiumOS
-    src = (HERE / "logo.svg").read_text()
     frames = sorted((STOCK / a / "images_100_percent").glob("boot_splash_frame*.png"))
     for scale, sub in ((1, "images_100_percent"), (2, "images_200_percent")):
         w, h, s = 360 * scale, 260 * scale, 170 * scale
         f = ImageFont.truetype(font, 46 * scale)
-        jet = draw.jet()
-        body = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 300"><defs>{draw.GLASS}</defs><g transform="translate(150 130)">{jet}</g></svg>'
-        p = subprocess.run(["rsvg-convert", "-w", str(s)], input=body.encode(), capture_output=True, check=True)
-        jet = Image.open(io.BytesIO(p.stdout)).convert("RGBA")
+        jet = svg("mark.svg", s)
         last = len(frames) - 1
         for k, frame in enumerate(frames):
             im = Image.new("RGBA", (w, h), BG + (255,))
@@ -194,15 +200,18 @@ def wallpaper():
 
 
 def fastfetch():
-    logo, w, h = pixel.terminal()
-    dest("usr/share/foxbat/logo.ansi").write_text(logo)
-    modules = [{"type": "command", "key": " ", "keyColor": "red", "text": "echo ${FOXBAT_USER:-$USER}@$(hostname)"}, "separator", {"type": "os", "key": "OS", "format": "{pretty-name} {arch}"}, {"type": "custom", "key": "Base", "format": "ChromiumOS + Gentoo"},
-               "kernel", "uptime", {"type": "packages", "key": "Packages"}, "shell", {"type": "custom", "key": "Desktop", "format": "Ash (Wayland)"},
-               "terminal", {"type": "cpu", "key": "CPU", "format": "{cores-logical} cores"}, "gpu", "memory", {"type": "disk", "folders": "/"}, "break", "colors"]
+    """Fastfetch's own settings, with Foxbat's logo: fastfetch doesn't know Foxbat yet."""
+    dest("usr/share/foxbat/logo.txt").write_text(pixel.terminal())
+    # Its usual list, which a settings file has to repeat. The account's name isn't the one fastfetch would find, and only one disk is of interest.
+    modules = [{"type": "command", "key": " ", "keyColor": "38;2;255;138;61", "text": "echo ${FOXBAT_USER:-$USER}@$(hostname)"}]
+    modules += "separator os host kernel uptime packages shell display de wm wmtheme theme icons font cursor terminal terminalfont cpu gpu memory swap".split()
+    modules += [{"type": "disk", "folders": "/"}, "localip", "battery", "poweradapter", "locale", "break", "colors"]
     dest("etc/xdg/fastfetch/config.jsonc").write_text(json.dumps({
         "$schema": "https://github.com/fastfetch-cli/fastfetch/raw/dev/doc/json_schema.json",
-        "logo": {"type": "file-raw", "source": "/usr/share/foxbat/logo.ansi", "width": w, "height": h, "padding": {"left": 1, "right": 3, "top": 1}},
-        "display": {"color": {"keys": "yellow", "title": "red"}}, "modules": modules}, indent=2) + "\n")
+        "logo": {"type": "file", "source": "/usr/share/foxbat/logo.txt", "color": {"1": "38;2;255;138;61", "2": "38;2;226;87;28"}},
+        "display": {"color": {"keys": "38;2;255;138;61", "title": "38;2;255;138;61"}}, "modules": modules}, indent=2) + "\n")
+    for place in ("usr/share/pixmaps/foxbat.svg", "usr/share/icons/hicolor/scalable/apps/foxbat.svg"):
+        shutil.copy(HERE / "mark.svg", dest(place))
 
 
 def system():
@@ -215,7 +224,8 @@ def system():
     build = re.search(r"BUILD_ID=(\S+)", (STOCK / "etc/os-release").read_text())[1]
     dest("etc/os-release").write_text(
         f'NAME=Foxbat\nPRETTY_NAME="Foxbat {VERSION}"\nID=foxbat\nID_LIKE="chromiumos gentoo"\n'
-        f"VERSION={VERSION}\nVERSION_ID={VERSION}\nBUILD_ID={build}\n")
+        f"VERSION={VERSION}\nVERSION_ID={VERSION}\nBUILD_ID={build}\nLOGO=foxbat\nANSI_COLOR=\"38;2;255;138;61\"\n"
+        "HOME_URL=https://github.com/poopware-laboratories/foxbat\nBUG_REPORT_URL=https://github.com/poopware-laboratories/foxbat/issues\n")
     issue = (STOCK / "etc/issue").read_text()
     dest("etc/issue").write_text(f"Foxbat {VERSION} - easy on top, Gentoo underneath\n\n" + issue)
 

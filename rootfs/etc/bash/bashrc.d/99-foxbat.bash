@@ -6,3 +6,8 @@ if [[ $EUID == 1000 && $- == *i* ]]; then
 	fi
 	PS1='\[\e]0;\w\a\]\[\e[1;34m\]${FOXBAT_USER}@\h\[\e[0m\] \w \$ '
 fi
+# Say hello in a new terminal window, but not in shells started inside it. "touch ~/.hushlogin" turns it off.
+if [[ $- == *i* && -t 1 && -z $FOXBAT_HELLO && $TERM != dumb && $TERM != linux && ! -e ~/.hushlogin ]] && command -v fastfetch >/dev/null; then
+	export FOXBAT_HELLO=1
+	fastfetch
+fi

@@ -23,8 +23,11 @@ def apply(home):
         return
     new = launchd.registry()
     crostini = prefs.setdefault("crostini", {})
-    if crostini.get("registry") == new and crostini.get("user_allowed_by_policy") is False:
+    phone = all(prefs.get(k, {}).get(n) == v for k, d in launchd.NO_PHONE.items() for n, v in d.items())
+    if crostini.get("registry") == new and crostini.get("user_allowed_by_policy") is False and phone:
         return
+    for k, d in launchd.NO_PHONE.items():
+        prefs.setdefault(k, {}).update(d)
     crostini["registry"] = new
     crostini["user_allowed_by_policy"] = False    # no offer to set up ChromeOS's own Linux
     with open(path + ".foxbat", "w") as f:

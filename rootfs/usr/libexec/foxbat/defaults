@@ -6,9 +6,9 @@ New accounts get /etc/skel/Preferences. Settings for the whole computer go in
 import base64, hashlib, json, os, re, shutil, subprocess, sys
 
 sys.path.insert(0, "/usr/libexec/foxbat")
-import launchd
+import chrome, launchd
 
-WEB_STORE, EXPLORE, TERMINAL_APP = 5, 8, 10          # Chrome's numbers for apps that can be hidden
+CAMERA, WEB_STORE, EXPLORE, TERMINAL_APP = 1, 5, 8, 10          # Chrome's numbers for apps that can be hidden
 CHROMIUM = "mgndgikekgjfcpckkfioiadnlibdjbkf"
 FILES = "fkiggjmkendpmbegkagpmagjepfkpmeb"
 SETTINGS = "odknhmnlageboeamepcngndbggdpaobj"
@@ -52,6 +52,7 @@ def preferences():
         "translate": {"enabled": False},
         "privacy_sandbox": {"m1": {"topics_enabled": False, "fledge_enabled": False, "ad_measurement_enabled": False}},
         "enable_do_not_track": True,
+        **launchd.NO_PHONE,
         "auto_hide_behavior": "Never", "auto_hide_behavior_local": "Never",
     }
 
@@ -72,7 +73,7 @@ def local_state(path="/home/chronos/Local State"):
     except ValueError:
         return                      # Chrome repairs its own file.
     policy = state.setdefault("policy", {})
-    hide = [WEB_STORE, EXPLORE]
+    hide = [WEB_STORE, EXPLORE, CAMERA]         # there's no camera support
     if "poopterm" in launchd.desktop_files():
         hide.append(TERMINAL_APP)   # Poopterm is the terminal.
     if policy.get("system_features_disable_list") == hide:
@@ -105,7 +106,29 @@ def wallpaper_tls(conf="/etc/chrome_dev.conf"):
             f.write(text)
 
 
+def control(conf="/etc/chrome_dev.conf"):
+    """Let Foxbat put newly installed apps in the launcher, through Chrome's interface for testing. It can do anything, so only root may reach it."""
+    rules = f"""table inet foxbat_chrome
+delete table inet foxbat_chrome
+table inet foxbat_chrome {{
+  chain out {{
+    type filter hook output priority -150;
+    tcp dport {chrome.PORT} meta skuid != 0 reject
+  }}
+}}
+"""
+    closed = subprocess.run(["nft", "-f", "-"], input=rules, text=True, capture_output=True).returncode == 0
+    flags = [f"--remote-debugging-port={chrome.PORT}", "--load-extension=/usr/share/foxbat/extension"]
+    with open(conf) as f:
+        old = f.read()
+    new = "".join(line + "\n" for line in old.splitlines() if not line.startswith(("--remote-debugging", "--load-extension", "--allowlisted-extension"))) + ("\n".join(flags) + "\n" if closed else "")
+    if new != old:
+        with open(conf, "w") as f:
+            f.write(new)
+
+
 if __name__ == "__main__":
+    control()
     wallpaper_tls()
     replace("/etc/skel/Preferences", preferences(), 0o644)
     local_state()

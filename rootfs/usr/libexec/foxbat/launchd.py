@@ -5,15 +5,21 @@
 those into launcher icons. `serve` listens on localhost and starts the app when its icon is
 clicked. The address contains a secret, so ordinary web pages cannot start programs.
 """
-import configparser, glob, hashlib, html, json, os, re, secrets, shlex, shutil, subprocess, sys, tempfile, zlib, struct
+import configparser, glob, hashlib, html, json, os, re, secrets, shlex, shutil, subprocess, sys, tempfile, threading, time, zlib, struct
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = 7025
 APPS = "/usr/foxbat/apps"
 SECRET = "/usr/foxbat/launch-secret"
 TLS = "/usr/foxbat/wallpaper-tls"
+AT_START = "/run/foxbat-apps.json"     # the apps there were when the desktop started
 WALLPAPERS = "/usr/share/foxbat/wallpapers"
-SKIP = re.compile(r"^(foot|foot-server|footclient|xfce4-about|org\.xfce\.mousepad-settings|org\.freedesktop\.Xwayland|bssh|bvnc|avahi-discover|Waydroid|waydroid\..*)$")
+SKIP = re.compile(r"^(foot|foot-server|footclient|xfce4-about|org\.xfce\.mousepad-settings|org\.freedesktop\.Xwayland|bssh|bvnc|avahi-discover|cups|Waydroid|waydroid\..*)$")
+
+# Settings that take away what needs a Google account and an Android phone.
+NO_PHONE = {"phone_hub": {"allowed": False}, "phone_hub_notifications": {"allowed": False}, "phone_hub_camera_roll": {"allowed": False},
+            "phone_hub_task_continuation": {"allowed": False}, "easy_unlock": {"allowed": False}, "tether": {"allowed": False},
+            "wifi_sync": {"allowed": False}, "eche": {"allowed": False}, "multidevice": {"sms_connect_allowed": False}, "nearby_sharing": {"allowed": False, "enabled": False}}
 
 
 def secret():
@@ -104,13 +110,18 @@ def png(path, rgb, size=128):
         f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 
 
-def icon(e, out):
+def icon_files(e):
     name = e.get("Icon", "")
     found = [name] if name.startswith("/") and os.path.exists(name) else []
     if name and not found:
         for base in ("/usr/share/icons/hicolor", "/var/lib/flatpak/exports/share/icons/hicolor", "/usr/share/icons/Adwaita", "/usr/share/icons/breeze"):
             found += glob.glob(f"{base}/*/*/{glob.escape(name)}.png") + glob.glob(f"{base}/*/*/{glob.escape(name)}.svg")
         found += [p for p in (f"/usr/share/pixmaps/{name}.png", f"/usr/share/pixmaps/{name}.svg", f"/usr/share/pixmaps/{name}") if os.path.isfile(p)]
+    return found
+
+
+def icon(e, out):
+    found = icon_files(e)
     def rank(p):
         if p.endswith(".svg"):
             return 1000 if shutil.which("rsvg-convert") else -1
@@ -149,6 +160,49 @@ def generate():
     subprocess.run(["chmod", "-R", "u=rwX,g=rX,o=", tmp])
     shutil.rmtree(APPS, ignore_errors=True)
     os.rename(tmp, APPS)
+    announce()
+
+
+def announce():
+    """Chrome reads its list of apps when someone signs in. Have it add the ones installed since then."""
+    names = [n for n in desktop_files() if n != "foxbat-hangar"]
+    if not os.path.exists(AT_START):
+        with open(AT_START, "w") as f:
+            json.dump(names, f)
+        return
+    with open(AT_START) as f:
+        known = json.load(f)
+    new = [n for n in names if n not in known]
+    if not new or not glob.glob("/home/chronos/u-*/Preferences"):      # nobody is signed in
+        return
+    import chrome
+    for n in new:
+        chrome.add_app(app_url(n), desktop_files()[n]["Name"])
+        known.append(n)
+        with open(AT_START, "w") as f:
+            json.dump(known, f)
+
+
+def watch():
+    """Notice apps that come and go, however they were installed."""
+    dirs = ("/usr/local/share/applications", "/usr/share/applications", "/var/lib/flatpak/exports/share/applications")
+    stamp = lambda: [os.stat(d).st_mtime_ns if os.path.isdir(d) else 0 for d in dirs]
+    was = stamp()
+    while True:
+        time.sleep(2)
+        now = stamp()
+        if now != was:
+            # Let the installation finish: an app's icon can arrive long after the app.
+            for _ in range(20):
+                time.sleep(3)
+                if stamp() == now and not [e for e in desktop_files().values() if e.get("Icon") and not icon_files(e)]:
+                    break
+                now = stamp()
+            was = now
+            try:
+                generate()
+            except Exception as err:     # the next change gets another try
+                print(err, flush=True)
 
 
 def field(n, value):
@@ -221,16 +275,25 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error(404)
         parts = self.path.split("?")[0].strip("/").split("/")
         apps = desktop_files()
+        if len(parts) == 3 and secrets.compare_digest(parts[0].encode(), secret().encode()) and parts[1] in apps:
+            if parts[2] == "icon.png":
+                with open(f"{APPS}/{parts[1]}.png", "rb") as f:
+                    return self.reply(f.read(), "image/png")
         # Only a real navigation may start a program, never a page's image, script or fetch.
-        ok = len(parts) == 2 and secrets.compare_digest(parts[0].encode(), secret().encode()) and parts[1] in apps \
+        mine = len(parts) == 2 and secrets.compare_digest(parts[0].encode(), secret().encode()) \
             and self.headers.get("Host") == f"127.0.0.1:{PORT}" and self.headers.get("Sec-Fetch-Dest") == "document"
-        if not ok:
-            self.send_error(404)
-            return
+        if not mine:
+            return self.send_error(404)
+        if parts[1] not in apps:
+            return self.reply(b"<!doctype html><meta charset=utf-8><meta name=color-scheme content='light dark'><title>Not installed</title><body style='font:16px sans-serif;padding:2em'>"
+                              b"<h2>This app isn\xe2\x80\x99t installed any more</h2><p>To remove its icon, right-click it and choose Uninstall.", "text/html")
         e = apps[parts[1]]
+        if self.headers.get("X-Foxbat-Add"):     # it's being added to the launcher, not started
+            return self.reply(f"<!doctype html><title>{html.escape(e['Name'])}</title><link rel=icon type=image/png sizes=192x192 href=icon.png>".encode(), "text/html; charset=utf-8")
         env = {k: v for k, v in os.environ.items() if k not in ("LD_LIBRARY_PATH",)}
         try:
-            subprocess.Popen(command(parts[1], e, env), env=env, start_new_session=True, stdin=subprocess.DEVNULL, cwd=os.environ.get("HOME", "/"))
+            p = subprocess.Popen(command(parts[1], e, env), env=env, start_new_session=True, stdin=subprocess.DEVNULL, cwd=os.environ.get("HOME", "/"))
+            threading.Thread(target=p.wait, daemon=True).start()     # not SIGCHLD ignored: apps would inherit that, and break
             body = "<script>close()</script>"
         except OSError as err:
             body = f"Foxbat couldn't start {html.escape(e['Name'])}: {html.escape(str(err))}"
@@ -246,11 +309,11 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     if sys.argv[1:] == ["generate"]:
         generate()
+    elif sys.argv[1:] == ["watch"]:
+        watch()
     else:
-        import signal
-        signal.signal(signal.SIGCHLD, signal.SIG_IGN)
         if os.path.exists(TLS + ".key"):
-            import ssl, threading
+            import ssl
             tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             tls.load_cert_chain(TLS + ".crt", TLS + ".key")
             images = ThreadingHTTPServer(("127.0.0.1", PORT + 1), Handler)

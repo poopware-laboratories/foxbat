@@ -98,7 +98,7 @@ async function draw(keep) {
 async function poll() {
   let old = jobs;
   try { jobs = (await get("api/jobs")).jobs; } catch { return; }
-  for (const j of jobs) { const was = old.find(o => o.id === j.id); if (was && was.state !== j.state && j.what !== "look") { if (j.state === "done") say(j.name + (j.what === "remove" ? " was removed" : j.what === "install" ? " is installed. Open it here now, or from the launcher the next time you sign in." : " is up to date")); if (j.state === "failed") say(j.name + ": " + j.note); } }
+  for (const j of jobs) { const was = old.find(o => o.id === j.id); if (was && was.state !== j.state && j.what !== "look") { if (j.state === "done") say(j.name + (j.what === "remove" ? " was removed" : j.what === "install" ? " is installed. You can open it here or from the launcher." : " is up to date")); if (j.state === "failed") say(j.name + ": " + j.note); } }
   const state = JSON.stringify(jobs.map(j => [j.id, j.state, j.percent, j.note]));
   if (state !== shown) { shown = state; if (/^#\/(app|updates)/.test(location.hash) || (location.hash.length < 3 && jobs.some(j => j.what === "look" && j.state === "done") && old.some(j => j.what === "look" && j.state !== "done"))) draw(true); }
   if (!jobs.some(j => j.state === "waiting" || j.state === "working")) { clearInterval(watching); watching = null; badge(); }

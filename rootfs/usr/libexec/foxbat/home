@@ -1,0 +1,35 @@
+#!/bin/bash
+# Makes "My files" in the Files app the home folder of Linux programs too. Run as root when someone signs in.
+base=/home/chronos/user home=/home/chronos/user/MyFiles
+[ -d "$home" ] || exit 0
+# Programs and scripts in the home folder must be able to run, and links to work.
+for m in /home/chronos/user /home/chronos/u-*; do mount -o remount,exec,symfollow "$m" 2>/dev/null || mount -o remount,exec "$m" 2>/dev/null; done
+# As the account itself, so that links in a home folder can't lead this anywhere else.
+chroot --userspec=chronos:chronos / /bin/bash -s <<'U'
+base=/home/chronos/user home=/home/chronos/user/MyFiles
+cd "$base" || exit
+for f in .[!.]*; do
+	case $f in .pki|.early_prefs|.variations-list.txt|.com.google.*|.org.chromium.*|'.[!.]*') continue;; esac     # Chrome's
+	[ -e "$home/$f" ] || mv "$f" "$home/"
+done
+cd "$home" || exit
+if [ ! -e .config/user-dirs.dirs ]; then
+	mkdir -p .config Documents Music Pictures Videos
+	cat > .config/user-dirs.dirs <<'D'
+XDG_DESKTOP_DIR="$HOME"
+XDG_DOWNLOAD_DIR="$HOME/Downloads"
+XDG_DOCUMENTS_DIR="$HOME/Documents"
+XDG_MUSIC_DIR="$HOME/Music"
+XDG_PICTURES_DIR="$HOME/Pictures"
+XDG_VIDEOS_DIR="$HOME/Videos"
+XDG_TEMPLATES_DIR="$HOME"
+XDG_PUBLICSHARE_DIR="$HOME"
+D
+fi
+[ -e Computer ] || mkdir Computer
+U
+# The rest of the computer, to look at but not change. The home folders aren't in it.
+for m in /home/chronos/u-*/MyFiles/Computer; do
+	[ -d "$m" ] && [ ! -L "$m" ] && ! mountpoint -q "$m" || continue
+	mount --bind / "$m" && mount -o remount,bind,ro,nosuid,nodev "$m"
+done

@@ -1,0 +1,2 @@
+# Foxbat starts up the ChromiumOS way. systemd would take that over.
+sys-apps/systemd

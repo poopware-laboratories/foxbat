@@ -1,0 +1,173 @@
+diff -ru a/compositor/sommelier-compositor.cc b/compositor/sommelier-compositor.cc
+--- a/compositor/sommelier-compositor.cc	2026-12-06 19:41:48.269240460 -0800
++++ b/compositor/sommelier-compositor.cc	2026-12-06 19:41:48.284098127 -0800
+@@ -145,6 +145,9 @@
+     host->contents_shm_format = host_buffer->shm_format;
+     host->proxy_buffer = host_buffer->proxy;
+     buffer_proxy = host_buffer->proxy;
++    if (host_buffer->unpad) {
++      host_buffer->unpad(host_buffer);
++    }
+ 
+     if (!host_buffer->is_drm) {
+       if (host_buffer->shm_mmap) {
+diff -ru a/compositor/sommelier-shm.cc b/compositor/sommelier-shm.cc
+--- a/compositor/sommelier-shm.cc	2026-12-06 19:41:48.269543543 -0800
++++ b/compositor/sommelier-shm.cc	2026-12-06 19:41:48.284017002 -0800
+@@ -9,6 +9,9 @@
+ 
+ #include <assert.h>
+ #include <stdlib.h>
++#include <string.h>
++#include <sys/mman.h>
++#include <sys/stat.h>
+ #include <unistd.h>
+ #include <wayland-client.h>
+ 
+@@ -19,6 +22,7 @@
+   struct sl_shm* shm;
+   struct wl_resource* resource;
+   struct wl_shm_pool* proxy;
++  struct wl_shm* shm_proxy;
+   int fd;
+ };
+ 
+@@ -29,6 +33,75 @@
+   struct zwp_linux_dmabuf_v1* linux_dmabuf_proxy;
+ };
+ 
++static void sl_unpad(struct sl_host_buffer* buffer) {
++  for (size_t y = 0; y < buffer->height; y++) {
++    memcpy(buffer->unpad_to + y * buffer->unpad_to_stride,
++           buffer->unpad_from + buffer->unpad_from_offset +
++               y * buffer->unpad_from_stride,
++           buffer->unpad_to_stride);
++  }
++}
++
++static bool sl_create_unpadded_buffer(struct sl_host_shm_pool* host,
++                                      struct wl_client* client,
++                                      uint32_t id,
++                                      int32_t offset,
++                                      int32_t width,
++                                      int32_t height,
++                                      int32_t stride,
++                                      uint32_t format) {
++  if (host->fd < 0 || !host->shm_proxy || width <= 0 || height <= 0 ||
++      offset < 0 || width > 32768 || height > 32768 ||
++      sl_shm_format_num_planes(format) != 1) {
++    return false;
++  }
++  size_t row = static_cast<size_t>(width) * sl_shm_format_bpp(format);
++  if (stride <= 0 || static_cast<size_t>(stride) <= row) {
++    return false;
++  }
++  size_t from_size = static_cast<size_t>(offset) +
++                     static_cast<size_t>(stride) * (height - 1) + row;
++  struct stat st;
++  if (fstat(host->fd, &st) || static_cast<size_t>(st.st_size) < from_size) {
++    return false;
++  }
++  int fd = memfd_create("sommelier-unpadded", MFD_CLOEXEC);
++  if (fd < 0) {
++    return false;
++  }
++  void* to = MAP_FAILED;
++  if (!ftruncate(fd, row * height)) {
++    to = mmap(nullptr, row * height, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
++  }
++  void* from = mmap(nullptr, from_size, PROT_READ, MAP_SHARED, host->fd, 0);
++  if (to == MAP_FAILED || from == MAP_FAILED) {
++    if (to != MAP_FAILED) {
++      munmap(to, row * height);
++    }
++    if (from != MAP_FAILED) {
++      munmap(from, from_size);
++    }
++    close(fd);
++    return false;
++  }
++  struct wl_shm_pool* pool =
++      wl_shm_create_pool(host->shm_proxy, fd, row * height);
++  struct sl_host_buffer* buffer = sl_create_host_buffer(
++      host->shm->ctx, client, id,
++      wl_shm_pool_create_buffer(pool, 0, width, height, row, format), width,
++      height, /*is_drm=*/true);
++  wl_shm_pool_destroy(pool);
++  close(fd);
++  buffer->unpad = sl_unpad;
++  buffer->unpad_from = static_cast<uint8_t*>(from);
++  buffer->unpad_to = static_cast<uint8_t*>(to);
++  buffer->unpad_from_size = from_size;
++  buffer->unpad_from_offset = offset;
++  buffer->unpad_from_stride = stride;
++  buffer->unpad_to_stride = row;
++  return true;
++}
++
+ static void sl_host_shm_pool_create_host_buffer(struct wl_client* client,
+                                                 struct wl_resource* resource,
+                                                 uint32_t id,
+@@ -43,6 +116,10 @@
+   if (host->shm->ctx->channel == nullptr) {
+     // Running in noop mode, without virtualization.
+     assert(host->proxy);
++    if (sl_create_unpadded_buffer(host, client, id, offset, width, height,
++                                  stride, format)) {
++      return;
++    }
+     sl_create_host_buffer(host->shm->ctx, client, id,
+                           wl_shm_pool_create_buffer(host->proxy, offset, width,
+                                                     height, stride, format),
+@@ -126,7 +203,8 @@
+     // Running in noop mode, without virtualization.
+     host_shm_pool->proxy = wl_shm_create_pool(host->shm_proxy, fd, size);
+     wl_shm_pool_set_user_data(host_shm_pool->proxy, host_shm_pool);
+-    close(fd);
++    host_shm_pool->shm_proxy = host->shm_proxy;
++    host_shm_pool->fd = fd;
+   } else {
+     host_shm_pool->fd = fd;
+   }
+diff -ru a/sommelier.cc b/sommelier.cc
+--- a/sommelier.cc	2026-12-06 19:41:48.271733752 -0800
++++ b/sommelier.cc	2026-12-06 19:41:48.283536752 -0800
+@@ -290,6 +290,10 @@
+   if (host->sync_point) {
+     sl_sync_point_destroy(host->sync_point);
+   }
++  if (host->unpad) {
++    munmap(host->unpad_from, host->unpad_from_size);
++    munmap(host->unpad_to, host->unpad_to_stride * host->height);
++  }
+   wl_resource_set_user_data(resource, nullptr);
+   delete host;
+ }
+@@ -321,6 +325,9 @@
+   }
+   host_buffer->sync_point = nullptr;
+   host_buffer->is_drm = is_drm;
++  host_buffer->unpad = nullptr;
++  host_buffer->unpad_from = nullptr;
++  host_buffer->unpad_to = nullptr;
+ 
+   return host_buffer;
+ }
+diff -ru a/sommelier.h b/sommelier.h
+--- a/sommelier.h	2026-12-06 19:41:48.271801210 -0800
++++ b/sommelier.h	2026-12-06 19:41:48.282645335 -0800
+@@ -202,6 +202,14 @@
+   uint32_t shm_format;
+   struct sl_sync_point* sync_point;
+   bool is_drm;
++  // Chrome ignores the padding at the end of a row, so padded pictures are copied without it.
++  void (*unpad)(struct sl_host_buffer*);
++  uint8_t* unpad_from;
++  uint8_t* unpad_to;
++  size_t unpad_from_size;
++  size_t unpad_from_offset;
++  size_t unpad_from_stride;
++  size_t unpad_to_stride;
+ };
+ 
+ struct sl_data_source_send_request {

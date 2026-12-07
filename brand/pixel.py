@@ -179,25 +179,37 @@ def write(folder):
         scene(name).resize((W * SCALE, H * SCALE), Image.NEAREST).save(folder / f"pixel-{name}.png", optimize=True)
 
 
-def terminal(px=66):
-    """The aircraft as terminal text: each character is two pixels, one above the other."""
-    im = jet(px, 45)
-    im = im.crop(im.getbbox())
-    w, h = im.size
-    p, rows = im.load(), []
-    at = lambda x, y: p[x, y] if y < h and p[x, y][3] else None
-    for y in range(0, h, 2):
-        row = ""
-        for x in range(w):
-            a, b = at(x, y), at(x, y + 1)
-            if a and b:
-                row += "\x1b[38;2;%d;%d;%dm\x1b[48;2;%d;%d;%dm▀\x1b[0m" % (a[:3] + b[:3])
-            elif a or b:
-                row += "\x1b[38;2;%d;%d;%dm%s\x1b[0m" % ((a or b)[:3] + ("▀" if a else "▄",))
-            else:
-                row += " "
-        rows.append(row)
-    return "\n".join(rows) + "\n", w, len(rows)
+def terminal(cols=34):
+    """The mark as text for fastfetch: $1 is its light side and $2 its dark one."""
+    def outline(d):
+        out, x, y, op, toks = [], 0, 0, "", re.findall(r"[MLHVZ]|-?[\d.]+", d)
+        while toks:
+            if toks[0].isalpha():
+                op = toks.pop(0)
+                continue
+            if op != "V":
+                x = float(toks.pop(0))
+            if op != "H":
+                y = float(toks.pop(0))
+            out.append((x, y))
+        return out
+    half = outline(re.search(r' d="([^"]+)"', (Path(__file__).parent / "mark.svg").read_text())[1])
+    left, top, bottom = min(x for x, _ in half), min(y for _, y in half), max(y for _, y in half)
+    k = (cols // 2) / (128 - left)              # columns per unit; rows are twice as tall
+    rows, over = round((bottom - top) * k / 2), 8
+    from PIL import ImageDraw
+    im = Image.new("1", (cols // 2 * over, rows * 2 * over))
+    ImageDraw.Draw(im).polygon([((x - left) * k * over, (y - top) * rows * 2 * over / (bottom - top)) for x, y in half], fill=1)
+    px, n = im.load(), over // 2
+    full = lambda x, y: sum(px[x + a, y + b] for a in range(n) for b in range(2 * n)) >= n * n
+    # Quarters of a character: upper left 1, upper right 2, lower left 4, lower right 8.
+    blocks = " \u2598\u259d\u2580\u2596\u258c\u259e\u259b\u2597\u259a\u2590\u259c\u2584\u2599\u259f\u2588"
+    turn = lambda q: (q & 1) << 1 | (q & 2) >> 1 | (q & 4) << 1 | (q & 8) >> 1
+    lines = []
+    for r in range(rows):
+        cells = [sum(full(c * over + (b & 1) * n, r * 2 * over + (b >> 1) * over) << b for b in range(4)) for c in range(cols // 2)]
+        lines.append("$1" + "".join(blocks[q] for q in cells) + "$2" + "".join(blocks[turn(q)] for q in reversed(cells)).rstrip())
+    return "\n".join(lines) + "\n"
 
 
 if __name__ == "__main__":

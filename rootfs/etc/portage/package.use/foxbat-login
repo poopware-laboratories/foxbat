@@ -1,0 +1,2 @@
+# ChromiumOS handles signing in.
+sys-auth/pambase -elogind

@@ -21,7 +21,7 @@ foxbat_keep_originals() {
 	done < <(cd "${D}" && find . \( -type f -o -type l \) -print0)
 }
 if [[ ${EBUILD_PHASE} == preinst ]]; then foxbat_keep_originals; fi
-# Give newly installed programs a launcher icon (it shows at the next login).
+# Give newly installed programs a launcher icon (foxbat-apps-watch notices too).
 if [[ ${EBUILD_PHASE} == postinst || ${EBUILD_PHASE} == postrm ]] && [[ -z ${ROOT%/} && -x /usr/libexec/foxbat/launchd.py ]]; then
 	python3 -I /usr/libexec/foxbat/fix-libs
 	python3 /usr/libexec/foxbat/launchd.py generate >/dev/null 2>&1

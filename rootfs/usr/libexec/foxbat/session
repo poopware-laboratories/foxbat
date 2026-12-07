@@ -1,6 +1,6 @@
 #!/bin/bash
 # Bridges Linux apps to ChromiumOS's Wayland server, for Wayland and X11 programs.
-export HOME=/home/chronos/user USER=chronos LOGNAME=chronos SHELL=/bin/bash LANG=C.UTF-8 PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+export HOME=/home/chronos/user/MyFiles USER=chronos LOGNAME=chronos SHELL=/bin/bash LANG=C.UTF-8 PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 export XDG_RUNTIME_DIR=/run/foxbat
 cd "$HOME" || exit 1
 for i in $(seq 100); do [ -S /run/chrome/wayland-0 ] && break; sleep .1; done

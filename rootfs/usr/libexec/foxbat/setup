@@ -18,6 +18,17 @@ patchjs terminal_info.js "s/document.title = 'crosh'/document.title = 'Terminal'
 ln -sf foxbat-shell /usr/bin/vsh
 zcat html/crosh.html.gz | sed 's#<title>crosh</title>#<title>Terminal</title>#' | gzip -9n > /tmp/ch.gz; cat /tmp/ch.gz > html/crosh.html.gz
 fi
+sed -i 's#^\(chronos:.*\):/home/chronos/user:#\1:/home/chronos/user/MyFiles:#' /etc/passwd
+# Portage: Gentoo's settings for desktop computers, which its ready-made packages are made with. Change what an app needs changed instead of refusing it.
+conf=/etc/portage/make.conf
+case "$(readlink -f /etc/portage/make.profile)" in */23.0) ln -sfn "$(readlink -f /etc/portage/make.profile)/desktop" /etc/portage/make.profile;; esac
+sed -i 's/^USE="wayland X -gnome -kde -systemd -cups -bluetooth"$/USE="wayland X -gnome -kde -systemd"/' $conf
+grep -q '^EMERGE_DEFAULT_OPTS=' $conf || cat >> $conf <<'C'
+EMERGE_DEFAULT_OPTS="--autounmask=y --autounmask-continue=y --autounmask-keep-keywords=n --autounmask-keep-masks=y --autounmask-license=n --autounmask-backtrack=y"
+C
+# Gentoo's packages may replace ChromiumOS's files; /etc/portage/bashrc keeps the originals.
+grep -q -- -protect-owned $conf || echo 'FEATURES="${FEATURES} -protect-owned"' >> $conf
+for d in package.use package.accept_keywords; do mkdir -p /etc/portage/$d; touch /etc/portage/$d/zz-autounmask; done
 python3 /usr/libexec/foxbat/launchd.py generate
 # The test image's default passwords are public.
 sed -i -E 's/^(chronos|root):\$[^:]*:/\1:!:/' /etc/shadow

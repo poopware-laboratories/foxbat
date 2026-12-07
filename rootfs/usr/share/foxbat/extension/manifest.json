@@ -1,0 +1,9 @@
+{
+  "manifest_version": 3,
+  "name": "Foxbat",
+  "description": "Puts Linux apps in the launcher, and keeps starting them out of the browsing history.",
+  "version": "1",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvjWsl4eP4z7t5w3tbXW/oUE0fXgvTF536M1RFLF++4K4yTN91+h2wEX0WsMcF47pxq+O19RitAax7SE3zq1bS+iQspBn5LN0hw1hHcPmuFiFvl2ZoAi2t7tIgbaevjJtXa+0AeEB8mQ/Q5EjRufUhhNao3vhI3nLmHkf5TUr+TrEksEx6br7jrVFRPExIwjjyENoos96nMsi63502TS4M56LjsCH2ie53pr5bu5OLRQTiS2UbaE4FrGs3G/V8maiFioDOiTjJTHw3cUDaQXlt3SYL/qwYxulsYcU4UfyBTWTmnWIV8U4TI7KZj2yWrYS428yNQ/BzJ9/B+fumKE6bQIDAQAB",
+  "permissions": ["management", "history"],
+  "background": {"service_worker": "background.js"}
+}

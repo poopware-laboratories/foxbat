@@ -16,6 +16,7 @@ KEYWORDS="~arm64"
 # Gitiles archives change checksum on every download, so fetch at unpack time.
 PROPERTIES="live"
 RESTRICT="network-sandbox test"
+PATCHES=( "${FILESDIR}"/row-padding.patch )
 
 RDEPEND="
 	dev-libs/wayland
@@ -39,7 +40,7 @@ python_check_deps() {
 
 src_unpack() {
 	mkdir -p "${S}" || die
-	curl -fsSL "https://chromium.googlesource.com/chromiumos/platform2/+archive/${EGIT_COMMIT}/vm_tools/sommelier.tar.gz" \
+	curl -fsSL --retry 6 --retry-delay 10 "https://chromium.googlesource.com/chromiumos/platform2/+archive/${EGIT_COMMIT}/vm_tools/sommelier.tar.gz" \
 		| tar -xz -C "${S}" || die "download failed"
 }
 
