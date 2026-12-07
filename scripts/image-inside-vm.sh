@@ -1,28 +1,28 @@
 #!/bin/bash
 # Runs inside Foxbat. Makes an install disc from the running system, without anything personal.
-# Usage: image-inside-vm.sh VERSION KERNEL     Output: /usr/foxbat/tmp/image/foxbat.iso
+# Usage: image-inside-vm.sh VERSION KERNEL [ROOT]     ROOT: another Foxbat's folder, such as the x86-64 one. Output: /usr/foxbat/tmp/image/foxbat.iso
 set -euo pipefail
-version=$1 kernel=$2
+version=$1 kernel=$2 from=${3:-/}
 W=/usr/foxbat/tmp/image
 for m in "$W/all" "$W/low"; do umount -l "$m" 2>/dev/null || true; done
 rm -rf "$W"; mkdir -p $W/{low,all}
-mount --bind / $W/low                                # the root alone, without what is mounted on it
+mount --bind "$from" $W/low                                # the root alone, without what is mounted on it
 T=/mnt/stateful_partition/image-work; rm -rf $T; mkdir -p $T/{up,work}    # not inside the part being copied
 mount -t overlay overlay -o "lowerdir=$W/low,upperdir=$T/up,workdir=$T/work" $W/all
 trap 'umount -l $W/all $W/low; rm -rf /mnt/stateful_partition/image-work' EXIT
 R=$W/all
 echo "== removing what belongs to this computer"
 rm -rf $R/root/{.ssh,.bash_history,.cargo,.config,.local,.cache,old-login-state,*.log,*.txt,ssh_host*} $R/usr/share/chromeos-ssh-config/keys
-rm -rf $R/usr/foxbat/update $R/vendorfw
-rm -rf $R/usr/foxbat/{log,bkm.sh,image-inside-vm.sh,mac-inside-vm.sh,log-*,*.log,em.sh,launch-secret,hangar-secret,wallpaper-tls.*,src,replaced,apps} $R/usr/foxbat/tmp/* $R/etc/skel/{Preferences,crostini.icons}
-rm -rf $R/usr/foxbat/var/cache/{distfiles,binpkgs,binhost,edb}/* $R/usr/foxbat/var/lib/flatpak/* $R/usr/src/linux-* $R/usr/foxbat/waydroid/{data,waydroid.log,session.cfg}
+rm -rf $R/usr/foxbat/update $R/vendorfw $R/qemu-arm
+rm -rf $R/usr/foxbat/{log,*.sh,log-*,*.log,config-*,pkgs-before,launch-secret,hangar-secret,wallpaper-tls.*,src,replaced,apps,build,gpu,x86} $R/usr/foxbat/tmp/* $R/etc/skel/{Preferences,crostini.icons}
+rm -rf $R/usr/foxbat/var/cache/{distfiles,binpkgs,binhost,edb}/* $R/usr/foxbat/var/lib/flatpak/* $R/usr/src/linux-* $R/usr/foxbat/waydroid/*
 rm -rf $R/var/{log,tmp,cache,spool}/* $R/tmp/* $R/home/* $R/mnt/stateful_partition/* $R/usr/local/* $R/etc/ssh/ssh_host* $R/etc/machine-id $R/boot/*
 rm -f $R/etc/sudoers.d/*test* $R/etc/init/*.conf.new
 find $R/usr $R/etc -xdev -name '._*' -type f -delete
 sed -i '/^--\(ignore-certificate-errors-spki-list\|remote-debugging\|load-extension\)/d' $R/etc/chrome_dev.conf
 mkdir -p $R/root/.config $R/usr/local $R/mnt/stateful_partition $R/mnt/target $R/boot/efi $R/usr/foxbat/tmp $R/var/{log,tmp,cache,spool}; chmod 1777 $R/usr/foxbat/tmp $R/var/tmp
 # The kernel's source code goes; Portage should know.
-rm -rf $R/usr/foxbat/var/db/pkg/sys-kernel/gentoo-sources-*; sed -i '/^sys-kernel\/gentoo-sources/d' $R/usr/foxbat/var/lib/portage/world
+rm -rf $R/usr/foxbat/var/db/pkg/sys-kernel/gentoo-sources-*; sed -i '/^\(sys-kernel\/gentoo-sources\|games-misc\/cowsay\)/d' $R/usr/foxbat/var/lib/portage/world
 # Nobody signs in to this computer over the network. (Terminals use a local connection.)
 cat > $R/etc/ssh/sshd_config.d/00-foxbat-local.conf <<'C'
 ListenAddress 127.0.0.1
@@ -36,8 +36,12 @@ for d in $R/lib/modules/*; do [ "${d##*/}" = "$rel" ] || rm -rf "$d"; done
 echo "== boot files"
 B=$R/usr/share/foxbat/boot; mkdir -p "$B"
 cp "$kernel" "$B/vmlinuz"
-mods="part_gpt part_msdos fat ext2 normal linux configfile echo test search search_label all_video efi_gop gfxterm font ls cat reboot halt sleep true"
-grub-mkimage -O arm64-efi -p /foxbat -o "$B/BOOTAA64.EFI" $mods
+case "$(file -bL "$R/usr/bin/bash")" in
+	*x86-64*) target=x86_64-efi efi=BOOTX64.EFI args="console=tty1" safe=" $(grep -o 'modprobe.blacklist=[^"]*' $R/usr/libexec/foxbat/installer/install)" ;;
+	*) target=arm64-efi efi=BOOTAA64.EFI args="console=ttyAMA0,115200 console=tty1 arm64.nopauth" safe='' ;;
+esac
+mods="part_gpt part_msdos fat ext2 normal linux configfile echo test search search_label all_video efi_gop gfxterm font ls cat reboot halt sleep true loadenv"
+grub-mkimage -O $target -d $R/usr/lib/grub/$target -p /foxbat -o "$B/$efi" $mods
 echo "== compressing"
 rm -f $W/root.squashfs
 # SELinux labels are dropped: they are not right yet, and Foxbat does not enforce them.
@@ -49,22 +53,23 @@ echo "== ISO"
 I=$W/iso; rm -rf $I $W/ird; mkdir -p $I/foxbat $W/ird
 mv $W/root.squashfs $I/foxbat/
 cp "$B/vmlinuz" $I/foxbat/
-gcc -static -O2 -Wall -o $W/ird/init $R/usr/src/foxbat/iso-init.c; strip $W/ird/init
-cp /lib/modules/$rel/kernel/drivers/{cdrom/cdrom,scsi/sr_mod}.ko $W/ird/
+if [ "$from" = / ]; then gcc -static -O2 -o $W/ird/init $R/usr/src/foxbat/iso-init.c
+else chroot "$from" /usr/bin/env -i PATH=/usr/bin:/usr/sbin gcc -static -O2 -x c -o /dev/stdout - < $R/usr/src/foxbat/iso-init.c > $W/ird/init; fi
+chmod 755 $W/ird/init
+for m in cdrom/cdrom scsi/sr_mod; do cp $R/lib/modules/$rel/kernel/drivers/$m.ko $W/ird/ 2>/dev/null || true; done        # built in, on x86-64
 mkdir $W/ird/dev; mknod $W/ird/dev/console c 5 1
 (cd $W/ird && find . | cpio -o -H newc --quiet | gzip -9) > $I/foxbat/initrd
-cat > $I/foxbat/grub.cfg <<C
-set timeout_style=hidden
-set timeout=1
-menuentry "Install Foxbat $version" {
-	linux /foxbat/vmlinuz console=ttyAMA0,115200 console=tty1 quiet loglevel=3 arm64.nopauth enforcing=0
-	initrd /foxbat/initrd
-}
-C
+entry() { printf 'menuentry "%s" {\n\tlinux /foxbat/vmlinuz %s enforcing=0\n\tinitrd /foxbat/initrd\n}\n' "$1" "$2"; }
+{
+	if [ -n "$safe" ]; then printf 'set timeout=5\n'; else printf 'set timeout_style=hidden\nset timeout=1\n'; fi
+	entry "Install Foxbat $version" "$args quiet loglevel=3$safe"
+	[ -z "$safe" ] || entry "Install Foxbat $version, using the graphics chip (experimental)" "$args quiet loglevel=3"
+	entry "Install Foxbat $version, showing what happens" "$args loglevel=7$safe"
+} > $I/foxbat/grub.cfg
 printf 'search --no-floppy --file /foxbat/root.squashfs --set=root\nset prefix=($root)/foxbat\n' > $W/early.cfg
 rm -f $W/esp.img; truncate -s 16M $W/esp.img; mkfs.vfat -n FOXBAT-EFI $W/esp.img >/dev/null
-grub-mkimage -O arm64-efi -p /foxbat -c $W/early.cfg -o $W/BOOTAA64.EFI $mods iso9660
-mkdir -p $W/esp; mount -o loop $W/esp.img $W/esp; mkdir -p $W/esp/EFI/BOOT; cp $W/BOOTAA64.EFI $W/esp/EFI/BOOT/; umount $W/esp
+grub-mkimage -O $target -d $R/usr/lib/grub/$target -p /foxbat -c $W/early.cfg -o $W/$efi $mods iso9660
+mkdir -p $W/esp; mount -o loop $W/esp.img $W/esp; mkdir -p $W/esp/EFI/BOOT; cp $W/$efi $W/esp/EFI/BOOT/; umount $W/esp
 xorriso -as mkisofs -quiet -o $W/foxbat.iso -V FOXBAT -R -J -iso-level 3 -partition_offset 16 \
 	-append_partition 2 C12A7328-F81F-11D2-BA4B-00A0C93EC93B $W/esp.img -appended_part_as_gpt \
 	-e --interval:appended_partition_2:all:: -no-emul-boot $I

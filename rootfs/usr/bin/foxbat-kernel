@@ -1,0 +1,206 @@
+#!/usr/bin/python3
+"""Changes Foxbat's kernel.
+
+  foxbat-kernel                  the kernels on this computer, and those you could get
+  foxbat-kernel build 7.3.8      build Gentoo's kernel of this version, then try it at the next restart
+  foxbat-kernel use RELEASE      try a kernel that's already here at the next restart
+  foxbat-kernel remove RELEASE
+
+A kernel that doesn't bring up the desktop is only tried once: turn the computer off and on to get the old one back."""
+import fcntl, glob, json, os, platform, re, shutil, subprocess, sys
+
+sys.path.insert(0, "/usr/libexec/foxbat")
+import boot
+
+TREE = "/var/db/repos/gentoo/metadata/md5-cache/sys-kernel"
+ARCH, IMAGE = {"x86_64": ("amd64", "arch/x86/boot/bzImage")}.get(platform.machine(), ("arm64", "arch/arm64/boot/Image"))
+OLDEST = [6, 12]
+WORK = "/usr/foxbat/tmp/kernel"
+RELEASE = re.compile(r"\d[\w.+-]*")
+
+
+class Problem(Exception):
+    pass
+
+
+def say(*a):
+    print(*a, flush=True)
+
+
+def available():
+    """The newest version of each series: [{"version", "stable"}]"""
+    best = {}
+    for n in os.listdir(TREE) if os.path.isdir(TREE) else []:
+        m = re.fullmatch(r"gentoo-sources-(\d+\.\d+\.\d+)(?:-r\d+)?", n)
+        v = [int(x) for x in m[1].split(".")] if m else [0]
+        if v[:2] >= OLDEST and v > best.get(tuple(v[:2]), [0]):
+            best[tuple(v[:2])] = v
+    out = []
+    for v in sorted(best.values(), reverse=True):
+        version = ".".join(map(str, v))
+        with open(glob.glob(f"{TREE}/gentoo-sources-{version}*")[0]) as f:
+            out.append({"version": version, "stable": bool(re.search(rf"^KEYWORDS=.*(?<![~\w]){ARCH}\b", f.read(), re.M))})
+    return out
+
+
+def state():
+    running = os.uname().release
+    with boot.folder() as d:
+        here, env = (boot.kernels(d), boot.read_env(d)) if d else ([], {})
+    usual = env.get("saved_entry") or (here[0] if here else None)
+    return {"can": bool(here), "running": running, "default": usual, "next": env.get("next_entry"),
+            "kernels": here, "available": [a for a in available() if not any(re.match(re.escape(a["version"]) + r"(?!\d)", k) for k in here)]}
+
+
+def needs_menu(d):
+    if not d:
+        raise Problem("Something other than Foxbat's own start-up menu starts this computer, so its kernel can't be changed here.")
+
+
+def use(rel):
+    with boot.folder(write=True) as d:
+        needs_menu(d)
+        if rel not in boot.kernels(d):
+            raise Problem(f"There's no kernel {rel} on this computer.")
+        if not os.path.isdir(f"/lib/modules/{rel}"):
+            raise Problem(f"Kernel {rel}'s drivers are missing.")
+        env = boot.read_env(d)
+        env.setdefault("saved_entry", os.uname().release if os.uname().release in boot.kernels(d) else rel)
+        env.pop("next_entry", None)
+        if rel != env["saved_entry"]:
+            env["next_entry"] = rel
+        boot.write_env(d, env)
+    say(f"Linux {rel} will start at the next restart.")
+
+
+def started():
+    """The desktop is up: keep using this kernel."""
+    rel = os.uname().release
+    with boot.folder() as d:
+        if not d or rel not in boot.kernels(d) or boot.read_env(d).get("saved_entry") == rel:
+            return
+    with boot.folder(write=True) as d:
+        # Something else was chosen since? Leave that.
+        boot.write_env(d, boot.read_env(d) | {"saved_entry": rel})
+
+
+def remove(rel):
+    with boot.folder(write=True) as d:
+        needs_menu(d)
+        env = boot.read_env(d)
+        if rel not in boot.kernels(d):
+            raise Problem(f"There's no kernel {rel} on this computer.")
+        if rel == os.uname().release or rel in (env.get("saved_entry"), env.get("next_entry")) or len(boot.kernels(d)) < 2:
+            raise Problem("That kernel is in use.")
+        os.remove(f"{d}/vmlinuz-{rel}")
+        boot.write_menu(d, boot.cmdline(d))
+    shutil.rmtree(f"/lib/modules/{rel}", ignore_errors=True)
+    say(f"Linux {rel} was removed.")
+
+
+def run(*cmd, **kw):
+    if subprocess.run(cmd, stdin=subprocess.DEVNULL, **kw).returncode:
+        raise Problem(f"The kernel couldn't be built ({os.path.basename(cmd[0])} failed). Nothing was changed.")
+
+
+def build(version):
+    if version not in [a["version"] for a in available()] and not glob.glob(f"{TREE}/gentoo-sources-{version}"):
+        raise Problem(f"Gentoo doesn't have Linux {version}.")
+    with boot.folder() as d:
+        needs_menu(d)
+    free = shutil.disk_usage("/usr/foxbat").free
+    if free < 6e9:
+        raise Problem(f"Building a kernel needs 6 GB of free space. There's {free / 1e9:.0f} GB.")
+    had = glob.glob(f"/var/db/pkg/sys-kernel/gentoo-sources-{version}*")
+    keywords = "/etc/portage/package.accept_keywords/foxbat-kernel"
+    with open(keywords, "w") as f:
+        f.write(f"=sys-kernel/gentoo-sources-{version}* ~{ARCH}\n")
+    say("5 Getting the kernel's source code")
+    run("emerge", "--color=n", "--oneshot", "--noreplace", "--getbinpkg", "--quiet", f"=sys-kernel/gentoo-sources-{version}*", "sys-devel/bc", "sys-devel/flex", "sys-devel/bison", "virtual/libelf")
+    src = (glob.glob(f"/usr/src/linux-{version}-gentoo*") or [""])[0]
+    if not src:
+        raise Problem("The kernel's source code is missing.")
+    shutil.rmtree(WORK, ignore_errors=True)
+    os.makedirs(WORK)
+    try:
+        run("/usr/libexec/foxbat/patch-kernel", src)
+        with open(WORK + "/.config", "wb") as f:
+            run("zcat", "/proc/config.gz", stdout=f)
+        run(src + "/scripts/config", "--file", WORK + "/.config", "--set-str", "LOCALVERSION", "-foxbat", "-d", "LOCALVERSION_AUTO")
+        make = ["nice", "-n", "19", "make", "-s", "-C", src, "O=" + WORK]
+        run(*make, "olddefconfig", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        jobs = max(1, min(os.cpu_count(), os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") // (1 << 30)))
+        say("10 Building the kernel")
+        done, total = 0, 4500           # about this many files
+        p = subprocess.Popen([a for a in make if a != "-s"] + [f"-j{jobs}", "modules", os.path.basename(IMAGE)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+        last = []
+        for line in p.stdout:
+            last = last[-15:] + [line]
+            done += bool(re.match(r"\s+(CC|LD|AR|AS)\b", line))
+            if done % 45 == 0 and line.startswith("  CC"):
+                say(min(90, 10 + 80 * done // total), "Building the kernel")
+        if p.wait():
+            say("".join(last))
+            raise Problem(f"Linux {version} couldn't be built. Nothing was changed.")
+        rel = subprocess.run([*make, "kernelrelease"], capture_output=True, text=True).stdout.strip()
+        if not RELEASE.fullmatch(rel):
+            raise Problem("The kernel couldn't be built. Nothing was changed.")
+        if rel == os.uname().release:
+            raise Problem(f"Linux {rel} is the one that's running.")
+        say("92 Installing the kernel")
+        run(*make, "INSTALL_MOD_PATH=/", "modules_install", stdout=subprocess.DEVNULL)
+        for link in ("build", "source"):
+            if os.path.islink(f"/lib/modules/{rel}/{link}"):
+                os.remove(f"/lib/modules/{rel}/{link}")
+        with boot.folder(write=True) as d:
+            needs_menu(d)
+            shutil.copyfile(f"{WORK}/{IMAGE}", f"{d}/vmlinuz-{rel}.new")
+            os.replace(f"{d}/vmlinuz-{rel}.new", f"{d}/vmlinuz-{rel}")
+            boot.write_menu(d, boot.cmdline(d))
+    finally:
+        shutil.rmtree(WORK, ignore_errors=True)
+        if not had:             # the source takes 2 GB
+            subprocess.run(["emerge", "--color=n", "--quiet", "--unmerge", f"=sys-kernel/gentoo-sources-{version}*"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            shutil.rmtree(src, ignore_errors=True) if src.startswith("/usr/src/linux-") else None
+    use(rel)
+
+
+def show():
+    s = state()
+    say(f"Running: Linux {s['running']}")
+    for k in s["kernels"]:
+        what = [w for w, yes in (("running", k == s["running"]), ("usual", k == s["default"]), ("next restart", k == s["next"])) if yes]
+        say(f"  {k}" + (f"  ({', '.join(what)})" if what else ""))
+    if not s["can"]:
+        return say("Something other than Foxbat's start-up menu starts this computer, so its kernel can't be changed here.")
+    say("You could build: " + ", ".join(a["version"] + ("" if a["stable"] else " (testing)") for a in s["available"]))
+
+
+def main():
+    a = sys.argv[1:]
+    if a and a[0] in ("-h", "--help"):
+        return say(__doc__)
+    if os.geteuid():
+        os.execvp("sudo", ["sudo", os.path.realpath(__file__), *a])
+    if a == ["--json"]:
+        return say(json.dumps(state()))
+    if not a:
+        return show()
+    if a == ["started"]:
+        return started()
+    if len(a) != 2 or a[0] not in ("build", "use", "remove") or not RELEASE.fullmatch(a[1]):
+        sys.exit(__doc__)
+    lock = open("/run/foxbat-kernel.lock", "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        raise Problem("The kernel is already being changed.")
+    {"build": build, "use": use, "remove": remove}[a[0]](a[1])
+
+
+try:
+    main()
+except (Problem, OSError) as e:
+    sys.exit(f"foxbat-kernel: {e}")
+except KeyboardInterrupt:
+    sys.exit(130)

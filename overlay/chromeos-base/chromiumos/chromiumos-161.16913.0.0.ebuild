@@ -13,12 +13,13 @@ DESCRIPTION="ChromiumOS's desktop and system services, with Foxbat's changes"
 HOMEPAGE="https://www.chromium.org/chromium-os/"
 SRC_URI="
 	arm64? ( ${MY_URI}/arm64-generic-vm-public/${MY_PV}/chromiumos_test_image.tar.xz -> ${P}-arm64.tar.xz )
+	amd64? ( ${MY_URI}/amd64-generic-vm-public/${MY_PV}/chromiumos_test_image.tar.xz -> ${P}-amd64.tar.xz )
 "
 S="${WORKDIR}"
 
 LICENSE="BSD"
 SLOT="0"
-KEYWORDS="~arm64"
+KEYWORDS="~amd64 ~arm64"
 # Google deletes old builds after a while, so they can't be mirrored by address.
 RESTRICT="mirror strip test userpriv"
 
@@ -34,6 +35,11 @@ QA_PRESTRIPPED="*"
 CHECKREQS_DISK_BUILD="4G"
 
 src_unpack() {
+	# Foxbat's image builder has it unpacked already.
+	if [[ -x /usr/foxbat/chromiumos-system/sbin/init ]]; then
+		cp -a /usr/foxbat/chromiumos-system "${WORKDIR}/system" || die
+		return
+	fi
 	# The archive holds a whole disk. Take only the system: partition 3.
 	local archive="${DISTDIR}/${P}-${ARCH}.tar.xz" first last
 	xz -dc "${archive}" 2>/dev/null | tar -xOf - 2>/dev/null | head -c 2M > "${T}/head.img"

@@ -12,7 +12,7 @@ S="${WORKDIR}/sommelier"
 
 LICENSE="BSD"
 SLOT="0"
-KEYWORDS="~arm64"
+KEYWORDS="~amd64 ~arm64"
 # Gitiles archives change checksum on every download, so fetch at unpack time.
 PROPERTIES="live"
 RESTRICT="network-sandbox test"

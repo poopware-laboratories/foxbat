@@ -21,7 +21,8 @@ ARCH = {"aarch64": "arm64", "x86_64": "amd64"}.get(platform.machine(), platform.
 ARCHIVE = "chromiumos-image-archive"
 BOARD = f"{ARCH}-generic-vm-public"
 CHROMIUMOS, POOPTERM = "chromeos-base/chromiumos", "x11-terms/poopterm"
-ENV = os.environ | {"NOCOLOR": "true", "EMERGE_DEFAULT_OPTS": ""}
+# The C library is always built here: Chrome doesn't start with Gentoo's ready-made one.
+ENV = os.environ | {"NOCOLOR": "true", "EMERGE_DEFAULT_OPTS": "--usepkg-exclude=sys-libs/glibc --getbinpkg-exclude=sys-libs/glibc"}
 # ChromiumOS's files may be there already, belonging to no package. Its settings are part of it.
 OVER = ENV | {"FEATURES": "-collision-protect -protect-owned", "CONFIG_PROTECT": "-*"}
 
@@ -321,8 +322,10 @@ def apply_chromiumos(again=False):
     template = ebuilds(CHROMIUMOS)[-1]
     target = f"{REPO}/{CHROMIUMOS}/chromiumos-{new}.ebuild"
     made = not os.path.exists(target)
-    if made:
-        shutil.copy(template, target)
+    with open(template) as f:
+        text = f.read()
+    with open(target, "w") as f:        # only this computer's kind: otherwise Portage would download them all to check them
+        f.write(re.sub(rf"(?m)^\t(?!{ARCH}\?)\w+\? \( \$\{{MY_URI\}}.*\n", "", text))
     say(f"Getting ChromiumOS {label(new)}.")
     ok = run("ebuild", target, "manifest").returncode == 0
     say("Putting ChromiumOS together with Foxbat's changes.")

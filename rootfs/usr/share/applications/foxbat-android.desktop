@@ -2,7 +2,7 @@
 Type=Application
 Name=Android
 Comment=Run Android apps
-Exec=/usr/bin/waydroid show-full-ui
+Exec=/usr/libexec/foxbat/android
 TryExec=/usr/bin/waydroid
 Icon=waydroid
 Categories=System;

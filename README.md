@@ -24,8 +24,9 @@ ChromeOS is the easiest desktop to live with, until you want to change something
 | **One system** | ChromeOS runs Linux in a virtual machine. Foxbat doesn't: Chromium and your Linux apps share one kernel, one set of files and one taskbar. |
 | **Your computer, your account** | Accounts live on the computer, and each one's files are encrypted with its password. Nothing asks for a Google account. DuckDuckGo is the search engine. |
 | **All of Portage** | `emerge` anything. Most packages come ready-made from Gentoo, so you rarely wait for a compiler, unless you want to. |
-| **Hangar, the app store** | Thousands of Flatpaks and Gentoo packages behind one search box, and every update on one page. |
-| **Android too** | Waydroid runs Android apps in a window. |
+| **Hangar, the app store** | Thousands of Flatpaks and Gentoo packages behind one search box. For each app, choose Flathub, a ready-made package, or compiling it yourself. |
+| **Maintenance, in one window** | Updates, kernels, a check-up that fixes what it finds, and compiler settings picked for your processor. |
+| **Android too** | Waydroid runs Android apps in a window. It downloads the first time you open it. |
 | **Hard to break** | A ChromiumOS update is tried at the next restart. If the desktop doesn't come up, the old version comes back by itself. |
 
 <table>
@@ -44,7 +45,7 @@ ChromeOS is the easiest desktop to live with, until you want to change something
 > [!IMPORTANT]
 > Foxbat is young. Use it in a virtual machine, or on a computer with nothing on it you'd miss. The installer erases the disk you choose.
 
-There are no downloads yet, so [build the ISO](#building-it) first. Then, on a Mac with Apple silicon and QEMU (`brew install qemu`):
+Get the ISO for your computer from [Releases](../../releases): `aarch64` for ARM, `x86_64` for Intel and AMD. If there isn't one yet, [build it](#building-it). Then, with QEMU (on a Mac, `brew install qemu`):
 
 ```bash
 scripts/try-image.sh out/images/foxbat-26.12.0-aarch64.iso foxbat.qcow2
@@ -62,7 +63,7 @@ scripts/try-image.sh foxbat.qcow2
 
 <div align="center"><img src="docs/images/installer.png" width="620" alt="Foxbat's installer"></div>
 
-The ISO works as a disc or copied to a USB stick. It needs a 64-bit ARM machine that starts with UEFI, and a disk of at least 24 GB.
+The ISO works as a disc or copied to a USB stick. It needs a computer that starts with UEFI, with Secure Boot off, and a disk of at least 24 GB.
 
 ## What it runs on
 
@@ -72,23 +73,33 @@ The ISO works as a disc or copied to a USB stick. It needs a 64-bit ARM machine 
 | Other ARM computers with UEFI | Should start; nobody has tried |
 | Macs with M4 | Experimental, through [Gravity Linux](https://github.com/GravityLinux). Not yet tried on a Mac. |
 | Macs with M1 or M2 | Experimental, through [Asahi Linux](https://asahilinux.org). Not yet tried on a Mac. |
-| Intel and AMD PCs | Not yet |
+| Intel and AMD PCs | **Experimental.** The processor draws the screen; using the graphics chip is a choice in the start-up menu. |
 
-On a Mac, Foxbat finds out which model it's on and uses that model's [profile](rootfs/usr/share/foxbat/macs). See [Foxbat on a Mac](docs/MAC.md).
+On a Mac, Foxbat finds out which model it's on and uses that model's [profile](rootfs/usr/share/foxbat/macs). To see whether yours could run it, which changes nothing:
+
+```bash
+scripts/install-mac.sh
+```
+
+See [Foxbat on a Mac](docs/MAC.md).
 
 ## Installing apps
 
-Search in **Hangar**, or use the terminal:
+Search in **Hangar**, or use the terminal. `foxbat install` gets a ready-made package where there is one; `foxbat compile` builds it here.
 
 ```bash
-sudo emerge --ask media-gfx/krita
+foxbat install krita
 ```
 
-Either way the app shows up in the launcher on its own, without restarting. If a package needs different USE flags, Foxbat sets them and carries on.
+`emerge` works too, as on any Gentoo. Either way the app shows up in the launcher on its own, without restarting. If a package needs different USE flags, Foxbat sets them and carries on.
 
 | To | Run |
 |---|---|
 | See and install updates | Hangar's Updates page, or `foxbat-update` |
+| Find and fix problems | Maintenance, or `foxbat doctor` |
+| Change kernels | Maintenance, or `foxbat kernel` |
+| Set the compiler up for this computer (experimental) | Maintenance, or `foxbat tune` |
+| Free up space | Maintenance, or `foxbat clean` |
 | Undo a ChromiumOS update | `foxbat-update undo chromiumos` |
 | Open a terminal | <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>T</kbd> |
 | Stop fastfetch saying hello | `touch ~/.hushlogin` |
@@ -123,7 +134,7 @@ The ISO is made from a running Foxbat, which `scripts/run-foxbat.sh` starts:
 |---|---|
 | `scripts/install-foxbat.sh` | Puts the files in this repository into the running Foxbat |
 | `scripts/apply-branding.sh` | Puts in the name, logo and wallpapers |
-| `scripts/build-image.sh` | Makes the ISO |
+| `scripts/build-image.sh` | Makes the ISO. With `x86_64`, the one for PCs: see [Images](docs/IMAGES.md) |
 | `scripts/build-mac-image.sh` | Makes the package for Macs |
 
 > [!NOTE]
@@ -143,9 +154,11 @@ Change `VERSION` in `brand/build.py`, commit, then push a tag of the same number
 ## Docs
 
 - [How Foxbat updates](docs/UPDATES.md)
-- [Images, and the plan for them](docs/IMAGES.md)
+- [Images](docs/IMAGES.md)
 - [Foxbat on a Mac](docs/MAC.md)
 - [To-do list](TODO.md)
+- [Helping out](CONTRIBUTING.md)
+- [Security](SECURITY.md)
 
 ## Thanks
 

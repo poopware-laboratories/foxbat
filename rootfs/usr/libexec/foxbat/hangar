@@ -1,7 +1,8 @@
 #!/usr/bin/python3
-"""Hangar, Foxbat's app store: Flatpak apps from Flathub and Gentoo's ready-made packages.
+"""Hangar, Foxbat's app store: Flatpak apps from Flathub, and Gentoo's packages, ready-made or built here.
+Also Maintenance, an app for looking after the computer.
 
-A web page in its own window, served from this computer. Runs as root, to install things. The
+Web pages in their own windows, served from this computer. Runs as root, to install things. The
 address has a secret that only Foxbat's accounts can read; web sites can't find or use it."""
 import glob, gzip, json, os, re, secrets, shutil, subprocess, sys, threading, time
 import xml.etree.ElementTree as ET
@@ -22,6 +23,7 @@ APPSTREAM = f"/var/lib/flatpak/appstream/flathub/{ARCH}/active"
 FLATHUB = "https://dl.flathub.org/repo/flathub.flatpakrepo"
 ENV = {"PATH": "/usr/bin:/usr/sbin:/bin:/sbin", "HOME": "/root", "LANG": "C.UTF-8", "TERM": "dumb", "NO_COLOR": "1"}
 FLATPAK_ID = re.compile(r"[A-Za-z_][\w-]*(\.[\w-]+)+")
+RELEASE = re.compile(r"\d[\w.+-]*")
 ATOM = re.compile(r"[a-z0-9][\w+.-]*/[A-Za-z0-9][\w+-]*")
 
 # Shown first when they exist for this computer's processor.
@@ -32,6 +34,23 @@ FEATURED = ["org.mozilla.firefox", "org.libreoffice.LibreOffice", "org.kde.krita
             "org.kicad.KiCad", "net.sourceforge.ExtremeTuxRacer", "org.gnome.Calculator", "org.kde.kcolorchooser", "org.keepassxc.KeePassXC"]
 CATEGORIES = {"Game": "Games", "AudioVideo": "Music & video", "Graphics": "Art & photos", "Office": "Work", "Education": "Learning", "Development": "Developer tools",
               "Network": "Internet", "Utility": "Tools", "Science": "Science", "System": "System"}
+
+
+# Parts of other programs, which can share a name with an app.
+NOT_APPS = re.compile(r"(acct-|virtual/|dev-(perl|python|ruby|libs|haskell|lua|ml|go|java|php|cpp|qt|embedded|tex|util)|sys-(libs|devel|fs)|(media|x11|gui|net|sci)-libs|app-eselect|kde-frameworks|sec-|app-vim|app-emacs|x11-themes|media-plugins)")
+PAIRS = {"org.mozilla.firefox": "www-client/firefox", "org.mozilla.Thunderbird": "mail-client/thunderbird", "org.libreoffice.LibreOffice": "app-office/libreoffice", "org.videolan.VLC": "media-video/vlc",
+         "org.audacityteam.Audacity": "media-sound/audacity", "com.obsproject.Studio": "media-video/obs-studio", "com.transmissionbt.Transmission": "net-p2p/transmission", "org.gimp.GIMP": "media-gfx/gimp"}
+STRANGERS = {"net.sourceforge.fuse_emulator.Fuse", "gg.tesseract.Tesseract"}         # other things with the same name
+SHARED = ("github.com", "gitlab.com", "sourceforge.net", "codeberg.org", "gitlab.gnome.org", "invent.kde.org", "apps.kde.org", "www.kde.org", "wiki.gnome.org", "apps.gnome.org", "sr.ht")
+
+
+def site(url):
+    """What identifies an app's home page: its host, with the path where many apps share one."""
+    u = urlsplit(url or "")
+    host = (u.hostname or "").removeprefix("www.")
+    if host.endswith(".github.io"):
+        return host + u.path.rstrip("/").lower()
+    return host + u.path.rstrip("/").lower() if host in SHARED or "www." + host in SHARED or host.endswith((".gnome.org", ".kde.org")) else host
 
 
 def out(*cmd, timeout=120):
@@ -75,6 +94,7 @@ def screenshots(el):
 class Catalog:
     def __init__(self):
         self.lock, self.flatpaks, self.packages, self.read = threading.Lock(), {}, {}, {}
+        self.twins, self.paired = {}, None
 
     def fresh(self, name, path):
         try:
@@ -95,6 +115,10 @@ class Catalog:
             changed = [self.fresh("tree", TREE + "/../timestamp.chk"), bool(index) and self.fresh("gentoo", index)]
             if any(changed):
                 self.packages = self.read_packages(index)
+            stamp = self.read.get("flatpak"), self.read.get("tree"), self.read.get("gentoo")
+            if stamp != self.paired:
+                self.pair()
+                self.paired = stamp
         return self
 
     def read_flatpaks(self, xml):
@@ -136,7 +160,7 @@ class Catalog:
                 if not m:
                     continue
                 with open(e.path, errors="replace") as f:
-                    v = dict(line.rstrip("\n").split("=", 1) for line in f if line.startswith(("DESCRIPTION=", "KEYWORDS=", "LICENSE=")))
+                    v = dict(line.rstrip("\n").split("=", 1) for line in f if line.startswith(("DESCRIPTION=", "KEYWORDS=", "LICENSE=", "HOMEPAGE=")))
                 if KEYWORD not in v.get("KEYWORDS", "").split():
                     continue
                 i, rank = f"{d.name}/{m[1]}", [int(n) for n in re.findall(r"\d+", m[2])]
@@ -145,8 +169,26 @@ class Catalog:
                 best[i] = rank
                 size = ready.get(f"{d.name}/{e.name}")
                 found[i] = {"id": i, "kind": "gentoo", "name": m[1], "summary": v.get("DESCRIPTION", ""), "icon": None, "by": d.name, "version": m[2],
-                            "size": size or 0, "ready": size is not None, "license": v.get("LICENSE", "")}
+                            "size": size or 0, "ready": size is not None, "license": v.get("LICENSE", ""), "home": v.get("HOMEPAGE", "").split(" ")[0]}
         return found
+
+    def pair(self):
+        """Which Flatpak and which Gentoo package are the same app: the same name, and the same home on the web or a name that can't be a coincidence."""
+        plain = lambda t: re.sub(r"[^a-z0-9]", "", t.lower())
+        names, self.twins = {}, {}
+        for p in self.packages.values():
+            if not NOT_APPS.match(p["id"]):
+                names.setdefault(plain(p["name"]), []).append(p)
+        for a in self.flatpaks.values():
+            last = plain(a["id"].split(".")[-1])
+            found = {p["id"]: p for n in (plain(a["name"]), last) for p in names.get(n, [])}
+            good = [p for p in found.values() if site(p["home"]) and site(p["home"]) == site(a["home"])] \
+                or [p for p in found.values() if len(last) > 3 and plain(p["name"]) == last == plain(a["name"])]
+            if a["id"] in STRANGERS:
+                good = []
+            pick = PAIRS.get(a["id"]) or (good[0]["id"] if len(good) == 1 else None)
+            if pick in self.packages and pick not in self.twins:
+                self.twins[a["id"]], self.twins[pick] = pick, a["id"]
 
     def get(self, i):
         self.load()
@@ -165,7 +207,9 @@ class Catalog:
             score += 15 if a["kind"] == "flatpak" else (-25 if re.match(r"(dev-|sys-libs|media-libs|x11-libs|gui-libs|app-eselect|kde-frameworks|sec-policy|net-libs)", a["id"]) else 0)
             score -= 12 if a.get("ready") is False else 0
             scored.append((-score, len(name), a))
-        return [a for *_, a in sorted(scored, key=lambda s: s[:2])[:80]]
+        found = [a for *_, a in sorted(scored, key=lambda s: s[:2])]
+        there = {a["id"] for a in found if a["kind"] == "flatpak"}
+        return [a for a in found if a["kind"] == "flatpak" or self.twins.get(a["id"]) not in there][:80]
 
 
 catalog = Catalog()
@@ -207,12 +251,12 @@ class Jobs:
         self.list, self.wake, self.next = [], threading.Condition(), 1
         threading.Thread(target=self.work, daemon=True).start()
 
-    def add(self, what, i, name):
+    def add(self, what, i, name, how=None):
         with self.wake:
             for j in self.list:
                 if j["app"] == i and j["state"] in ("waiting", "working"):
                     return j
-            j = {"id": self.next, "what": what, "app": i, "name": name, "state": "waiting", "percent": 0, "note": "Waiting", "log": []}
+            j = {"id": self.next, "what": what, "app": i, "how": how, "name": name, "state": "waiting", "percent": 0, "note": "Waiting", "log": []}
             self.next += 1
             self.list = self.list[-30:] + [j]
             self.wake.notify()
@@ -282,12 +326,36 @@ def is_flatpak(i):
 
 
 def install(j):
-    if is_flatpak(j["app"]):
+    app = j["app"]
+    if is_flatpak(app):
         flathub()
-        follow(j, ["flatpak", "install", "--system", "-y", "--noninteractive", "flathub", j["app"]], flatpak_steps(j))
-    else:
-        j["note"] = "Working out what it needs"
-        follow(j, ["emerge", "--getbinpkg", "--noreplace", "--ask=n", "--color=n", "--nospinner", j["app"]], emerge_steps(j))
+        return follow(j, ["flatpak", "install", "--system", "-y", "--noninteractive", "flathub", app], flatpak_steps(j))
+    j["note"] = "Working out what it needs"
+    follow(j, emerge(app, j["how"]), emerge_steps(j))
+
+
+def from_source():
+    try:
+        with open("/etc/foxbat/apps") as f:
+            return f.read().strip() == "source"
+    except OSError:
+        return False
+
+
+def emerge(app, how, *extra):
+    cmd = ["emerge", "--ask=n", "--color=n", "--nospinner", *extra]
+    if how == "compile":        # the app itself; what it needs is only built too if everything is
+        cmd += [f"--usepkg-exclude={app}", f"--getbinpkg-exclude={app}"] + ([] if from_source() else ["--getbinpkg"])
+        # Installed ready-made already? Then this replaces it.
+        return cmd + ([] if built_here(app) is False else ["--noreplace"]) + [app]
+    return cmd + ["--getbinpkg"] + (["--oneshot"] if built_here(app) and app not in world() else []) + ([] if built_here(app) else ["--noreplace"]) + [app]
+
+
+def built_here(app):
+    """True or False for an installed Gentoo package; None if it isn't installed."""
+    d = glob.glob(f"/var/db/pkg/{glob.escape(app)}-[0-9]*")
+    d = [p for p in d if re.fullmatch(re.escape(os.path.basename(app)) + r"-\d[^-]*(-r\d+)?", os.path.basename(p))]
+    return not os.path.exists(d[0] + "/BINPKGMD5") if d else None
 
 
 def remove(j):
@@ -339,12 +407,42 @@ def look(j):
     catalog.load()
 
 
-COMMANDS = {"install": install, "remove": remove, "update": update, "look": look}
+def steps(j):
+    """Programs of Foxbat's that print "PERCENT MESSAGE" lines."""
+    def read(line):
+        m = re.match(r"(\d+) (\D.*)", line)
+        if m:
+            j.update(percent=int(m[1]), note=m[2])
+    return read
+
+
+def program(*cmd, note="Working"):
+    def job(j):
+        j["note"] = note
+        follow(j, [c if c is not None else j["app"].split(":", 1)[1] for c in cmd], steps(j))
+        j["result"] = j["log"][-1] if j["log"] else None
+    return job
+
+
+def settings_file(j):
+    """Settings that an update brought: use them, or keep what was there."""
+    path = j["app"].split(":", 1)[1]
+    if j["how"] == "new":
+        os.replace(path, re.sub(r"\._cfg\d{4}_", "", path))
+    else:
+        os.remove(path)
+
+
+COMMANDS = {"install": install, "remove": remove, "update": update, "look": look, "settings": settings_file,
+            "kernel-build": program("/usr/bin/foxbat-kernel", "build", None, note="Getting ready"), "kernel-use": program("/usr/bin/foxbat-kernel", "use", None), "kernel-remove": program("/usr/bin/foxbat-kernel", "remove", None),
+            "tune": program("/usr/bin/foxbat-tune", "apply", note="Looking at this computer"), "untune": program("/usr/bin/foxbat-tune", "undo"),
+            "fix": program("/usr/bin/foxbat-doctor", "fix", note="Repairing"), "clean": program("/usr/bin/foxbat-doctor", "clean", note="Cleaning up")}
+HUB_NAMES = {"kernel-build": "Kernel", "kernel-use": "Kernel", "kernel-remove": "Kernel", "tune": "make.conf", "untune": "make.conf", "fix": "Repair", "clean": "Cleaning up", "settings": "Settings file"}
 jobs = Jobs()
 
 
 def card(a, have):
-    return {k: a.get(k) for k in ("id", "kind", "name", "summary", "by", "checked", "version", "ready")} | {"icon": bool(a.get("icon")), "installed": a["id"] in have}
+    return {k: a.get(k) for k in ("id", "kind", "name", "summary", "by", "checked", "version", "ready")} | {"icon": bool(a.get("icon")), "installed": a["id"] in have or catalog.twins.get(a["id"]) in have}
 
 
 def home():
@@ -381,25 +479,65 @@ def opener(i):
             with open(c, errors="replace") as f:
                 names += re.findall(r"^obj /usr/share/applications/(\S+)\.desktop ", f.read(), re.M)
     apps = launchd.desktop_files()
-    return next((launchd.app_url(n) for n in names if n in apps and n != "foxbat-hangar"), None)
+    return next((launchd.app_url(n) for n in names if n in apps and n not in launchd.PAGES), None)
+
+
+def ways(a):
+    """The ways to get an app: from Flathub, ready-made from Gentoo, or built here."""
+    have, twin = installed(), catalog.twins.get(a["id"])
+    both = [x for x in (a, catalog.flatpaks.get(twin) or catalog.packages.get(twin)) if x]
+    found = []
+    for x in both:
+        i = x["id"]
+        common = {"id": i, "version": have.get(i) or x["version"], "open": opener(i) if i in have else None, "removable": is_flatpak(i) or i in world()}
+        if x["kind"] == "flatpak":
+            found.append(common | {"how": "flathub", "installed": i in have})
+            continue
+        here = built_here(i)
+        if x["ready"] or here is False:
+            found.append(common | {"how": "binary", "size": x["size"], "installed": here is False})
+        found.append(common | {"how": "compile", "installed": here is True})
+    order = ["compile", "binary", "flathub"] if from_source() else ["flathub", "binary", "compile"] if a["kind"] == "flatpak" else ["binary", "compile", "flathub"]
+    return sorted(found, key=lambda w: (not w["installed"], order.index(w["how"])))
 
 
 def details(i):
     a = catalog.get(i)
     if not a:
         return None
-    have = installed()
-    return card(a, have) | {k: a.get(k) for k in ("about", "pictures", "license", "home", "size")} | {"have": have.get(i), "open": opener(i) if i in have else None, "removable": is_flatpak(i) or i in world()}
+    return card(a, installed()) | {k: a.get(k) for k in ("about", "pictures", "license", "home", "size")} | {"ways": ways(a)}
 
 
-def plan(i):
+def plan(i, how=None):
     """What installing a Gentoo package would do."""
-    p = subprocess.run(["emerge", "-p", "--getbinpkg", "--ask=n", "--color=n", "--nospinner", i], env=ENV, capture_output=True, text=True, timeout=180)
+    p = subprocess.run(emerge(i, how, "-p"), env=ENV, capture_output=True, text=True, timeout=180)
     lines = re.findall(r"^\[(binary|ebuild)\s[^\]]*\]\s+(\S+?)(?:::| )", p.stdout, re.M)
     if not lines or p.returncode and "changes are necessary" not in p.stdout + p.stderr:
         why = [x.strip(" !*-") for x in (p.stdout + p.stderr).splitlines() if re.search(r"masked|conflict|USE changes|required|no ebuilds", x)]
         return {"ok": False, "why": why[0] if why else "Portage can't install this."}
     return {"ok": True, "ready": [c for k, c in lines if k == "binary"], "build": [c for k, c in lines if k == "ebuild"]}
+
+
+def system():
+    """What Maintenance shows. Takes a few seconds."""
+    said = {}
+    def ask(name, *cmd):
+        try:
+            said[name] = json.loads(out(*cmd) or "{}")
+        except (ValueError, subprocess.TimeoutExpired):
+            said[name] = {}
+    todo = [threading.Thread(target=ask, args=a) for a in (("kernel", "/usr/bin/foxbat-kernel", "--json"), ("tune", "/usr/bin/foxbat-tune", "--json"), ("doctor", "/usr/bin/foxbat-doctor", "--json"))]
+    for t in todo:
+        t.start()
+    for t in todo:
+        t.join()
+    disk = shutil.disk_usage("/usr/foxbat")
+    try:
+        with open("/usr/share/foxbat/version") as f:
+            version = f.read().strip()
+    except OSError:
+        version = ""
+    return said | {"version": version, "free": disk.free, "total": disk.total}
 
 
 def updates():
@@ -408,6 +546,10 @@ def updates():
             return json.load(f)
     except (OSError, ValueError):
         return {}
+
+
+FILES = {"": ("index.html", "text/html; charset=utf-8"), "maintenance/": ("maintenance.html", "text/html; charset=utf-8"), "app.js": ("app.js", "text/javascript"),
+         "maintenance.js": ("maintenance.js", "text/javascript"), "common.js": ("common.js", "text/javascript"), "style.css": ("style.css", "text/css")}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -429,7 +571,7 @@ class Handler(BaseHTTPRequestHandler):
     def route(self):
         """The path below the secret, or None for anybody who doesn't know it."""
         u = urlsplit(self.path)
-        parts = u.path.strip("/").split("/", 1)
+        parts = u.path.removeprefix("/").split("/", 1)
         if self.headers.get("Host") != f"127.0.0.1:{PORT}" or not secrets.compare_digest(parts[0].encode(), SECRET_VALUE.encode()):
             self.close_connection = True
             self.send({"error": "not found"}, code=404)
@@ -440,8 +582,8 @@ class Handler(BaseHTTPRequestHandler):
         path, q = self.route()
         if path is None:
             return
-        if path in ("", "app.js", "style.css"):
-            name, kind = {"": ("index.html", "text/html; charset=utf-8"), "app.js": ("app.js", "text/javascript"), "style.css": ("style.css", "text/css")}[path]
+        if path in FILES:
+            name, kind = FILES[path]
             with open(f"{PAGES}/{name}", "rb") as f:
                 return self.send(f.read(), kind)
         if path == "icon":
@@ -452,9 +594,9 @@ class Handler(BaseHTTPRequestHandler):
                     with open(f, "rb") as img:
                         return self.send(img.read(), "image/png", cache="max-age=86400")
             return self.send({}, code=404)
-        answers = {"api/home": home, "api/mine": mine, "api/updates": updates, "api/search": lambda: {"apps": [card(a, installed()) for a in catalog.search(q.get("q", "")[:100])]},
+        answers = {"api/home": home, "api/system": system, "api/mine": mine, "api/updates": updates, "api/search": lambda: {"apps": [card(a, installed()) for a in catalog.search(q.get("q", "")[:100])]},
                    "api/category": lambda: category(q.get("id", "")), "api/app": lambda: details(q.get("id", "")),
-                   "api/plan": lambda: plan(q["id"]) if catalog.get(q.get("id", "")) and ATOM.fullmatch(q["id"]) else None,
+                   "api/plan": lambda: plan(q["id"], q.get("how")) if catalog.get(q.get("id", "")) and ATOM.fullmatch(q["id"]) else None,
                    "api/jobs": lambda: {"jobs": [{k: v for k, v in j.items() if k != "log"} for j in jobs.list]},
                    "api/log": lambda: {"log": next((j["log"] for j in jobs.list if str(j["id"]) == q.get("id")), [])}}
         a = answers[path]() if path in answers else None
@@ -470,7 +612,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send({"error": "not allowed"}, code=403)
         try:
             want = json.loads(body)
-            what, i = want["what"], want.get("id", "")
+            what, i, how = want["what"], want.get("id", ""), want.get("how")
         except (ValueError, KeyError, TypeError):
             return self.send({"error": "bad request"}, code=400)
         ok = isinstance(i, str) and {
@@ -478,12 +620,26 @@ class Handler(BaseHTTPRequestHandler):
             "update": i in ("flatpak", "foxbat", "gentoo", "poopterm", "chromiumos"),
             "install": bool((FLATPAK_ID.fullmatch(i) or ATOM.fullmatch(i)) and catalog.get(i)),
             "remove": bool((FLATPAK_ID.fullmatch(i) or ATOM.fullmatch(i)) and i in installed()),
-        }.get(what, False)
+            "tune": i == "", "untune": i == "", "fix": i == "", "clean": i == "", "restart": i == "",
+            "kernel-build": bool(re.fullmatch(r"\d+\.\d+\.\d+", i)), "kernel-use": bool(RELEASE.fullmatch(i)), "kernel-remove": bool(RELEASE.fullmatch(i)),
+            "settings": how in ("new", "old") and i in settings_files(),
+        }.get(what, False) and how in (None, "flathub", "binary", "compile", "new", "old")
         if not ok:
             return self.send({"error": "not allowed"}, code=400)
+        if what == "restart":
+            busy = [j for j in jobs.list if j["state"] in ("waiting", "working")]
+            if not busy:
+                subprocess.Popen(["/bin/sh", "-c", "sleep 1; exec /sbin/reboot"], env=ENV, start_new_session=True)
+            return self.send({"busy": bool(busy)})
+        if what in HUB_NAMES:
+            return self.send({"job": jobs.add(what, f"{what}:{i}", HUB_NAMES[what], how)["id"]})
         a = catalog.get(i)
-        j = jobs.add(what, i or what, a["name"] if a else {"look": "Updates", "flatpak": "Flatpak apps", "gentoo": "Gentoo packages", "foxbat": "Foxbat", "poopterm": "Poopterm", "chromiumos": "ChromiumOS"}.get(i or what, i))
+        j = jobs.add(what, i or what, a["name"] if a else {"look": "Updates", "flatpak": "Flatpak apps", "gentoo": "Gentoo packages", "foxbat": "Foxbat", "poopterm": "Poopterm", "chromiumos": "ChromiumOS"}.get(i or what, i), how)
         self.send({"job": j["id"]})
+
+
+def settings_files():
+    return [os.path.join(t, n) for t, _, names in os.walk("/etc") for n in names if re.match(r"\._cfg\d{4}_", n)]
 
 
 def make_secret():

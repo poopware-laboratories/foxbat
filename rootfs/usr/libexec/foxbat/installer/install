@@ -8,12 +8,15 @@
 Prints "PERCENT MESSAGE" lines."""
 import argparse, json, os, re, shutil, subprocess, sys, time
 
+sys.path.insert(0, "/usr/libexec/foxbat")
+import boot
+
 TARGET = "/mnt/target"
 MIB, GIB = 1 << 20, 1 << 30
 SMALLEST = 24 * GIB
 ESP, STATE, ROOT, OEM = 12, 1, 3, 8            # the numbers ChromiumOS expects
 CMDLINE = "rw rootwait noresume init=/sbin/init cros_efi cros_debug noinitrd console=tty1 loglevel=4 enforcing=0"
-ARCH = {"aarch64": ("BOOTAA64.EFI", "console=ttyAMA0,115200 arm64.nopauth"), "x86_64": ("BOOTX64.EFI", "")}[os.uname().machine]
+ARCH = {"aarch64": ("BOOTAA64.EFI", "console=ttyAMA0,115200 arm64.nopauth"), "x86_64": ("BOOTX64.EFI", "modprobe.blacklist=i915,xe,amdgpu,radeon,nouveau,bochs,qxl,vmwgfx,vboxvideo,ast,cirrus-qemu")}[os.uname().machine]
 
 
 class Problem(Exception):
@@ -112,28 +115,12 @@ def boot_files(p):
         os.makedirs(f"{esp}/EFI/BOOT", exist_ok=True)
         os.makedirs(f"{esp}/foxbat", exist_ok=True)
         shutil.copyfile("/usr/share/foxbat/boot/" + ARCH[0], f"{esp}/EFI/BOOT/{ARCH[0]}")
-        shutil.copyfile("/usr/share/foxbat/boot/vmlinuz", f"{esp}/foxbat/vmlinuz")
+        shutil.copyfile("/usr/share/foxbat/boot/vmlinuz", f"{esp}/foxbat/vmlinuz-{os.uname().release}")     # the one that's running
         uuid = run("blkid", "-s", "PARTUUID", "-o", "value", p["root"]).strip()
-        with open(f"{esp}/foxbat/grub.cfg", "w") as f:
-            f.write(grub(f"root=PARTUUID={uuid} {CMDLINE} {ARCH[1]}"))
+        boot.write_env(f"{esp}/foxbat", {"saved_entry": os.uname().release})
+        boot.write_menu(f"{esp}/foxbat", f"root=PARTUUID={uuid} {CMDLINE} {ARCH[1]}".strip())
     finally:
         run("umount", f"{TARGET}/boot/efi")
-
-
-def grub(cmdline):
-    return f"""# Written by Foxbat's installer. Hold Esc while starting to see this menu.
-set timeout_style=hidden
-set timeout=1
-set default=0
-menuentry "Foxbat" {{
-	linux /foxbat/vmlinuz {cmdline}
-}}
-if [ -f /foxbat/vmlinuz.old ]; then
-	menuentry "Foxbat, with the previous kernel" {{
-		linux /foxbat/vmlinuz.old {cmdline}
-	}}
-fi
-"""
 
 
 def choose_apps(apps):
@@ -154,7 +141,7 @@ def choose_apps(apps):
     else:
         flag = "-mcpu=native" if os.uname().machine == "aarch64" else "-march=native"
         text += f'COMMON_FLAGS="-O2 -pipe {flag}"\n' + "".join(f'{v}="${{COMMON_FLAGS}}"\n' for v in ("CFLAGS", "CXXFLAGS", "FCFLAGS", "FFLAGS"))
-        for f in ("usr/share/applications/foxbat-hangar.desktop", "etc/init/foxbat-hangar.conf"):
+        for f in ("usr/share/applications/foxbat-hangar.desktop",):
             if os.path.exists(f"{TARGET}/{f}"):
                 os.remove(f"{TARGET}/{f}")
     with open(conf, "w") as f:

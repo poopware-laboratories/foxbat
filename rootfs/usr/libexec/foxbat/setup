@@ -2,7 +2,7 @@
 # Puts Foxbat's files into effect after they are installed or updated. Safe to run again.
 set -eu
 chmod 644 /etc/pam.d/sudo /etc/pam.d/sudo-i /etc/ssh/sshd_config.d/foxbat.conf
-chmod 755 /usr/bin/foxbat-shell /usr/bin/foxbat-update /usr/libexec/foxbat/*
+chmod 755 /usr/bin/foxbat /usr/bin/foxbat-* /usr/libexec/foxbat/*
 gcc -O2 -Wall -o /usr/libexec/foxbat/pointer /usr/src/foxbat/pointer.c
 gcc -O2 -Wall -Wl,-z,max-page-size=65536 -o /usr/libexec/foxbat/pages-4k /usr/src/foxbat/pages-4k.c
 if ! ls -d /var/db/pkg/chromeos-base/chromiumos-* >/dev/null 2>&1; then     # the ChromiumOS package has these changes already
@@ -26,6 +26,11 @@ sed -i 's/^USE="wayland X -gnome -kde -systemd -cups -bluetooth"$/USE="wayland X
 grep -q '^EMERGE_DEFAULT_OPTS=' $conf || cat >> $conf <<'C'
 EMERGE_DEFAULT_OPTS="--autounmask=y --autounmask-continue=y --autounmask-keep-keywords=n --autounmask-keep-masks=y --autounmask-license=n --autounmask-backtrack=y"
 C
+# Chrome doesn't start with Gentoo's ready-made C library, so that one is always built here, with Foxbat's patch.
+grep -q 'usepkg-exclude=sys-libs/glibc' $conf || sed -i 's#^EMERGE_DEFAULT_OPTS="#&--usepkg-exclude=sys-libs/glibc --getbinpkg-exclude=sys-libs/glibc #' $conf
+grep -q '^PORTAGE_NICENESS=' $conf || echo 'PORTAGE_NICENESS="19"' >> $conf
+mkdir -p /etc/portage/patches/sys-libs/glibc /etc/portage/package.mask; cp /usr/share/foxbat/portage/glibc-allow-relr.patch /etc/portage/patches/sys-libs/glibc/foxbat-allow-relr.patch; rm -f /etc/portage/patches/sys-libs/glibc/poopos-allow-relr.patch
+cp /usr/share/foxbat/portage/bashrc /etc/portage/bashrc
 # Gentoo's packages may replace ChromiumOS's files; /etc/portage/bashrc keeps the originals.
 grep -q -- -protect-owned $conf || echo 'FEATURES="${FEATURES} -protect-owned"' >> $conf
 for d in package.use package.accept_keywords; do mkdir -p /etc/portage/$d; touch /etc/portage/$d/zz-autounmask; done
@@ -42,9 +47,9 @@ for job in crash-sender crash-sender-login cros-camera cros_healthd fwupd metric
   echo manual > /etc/init/$job.override
 done
 # Gentoo's iptables asks for its user and process IDs, which ChromiumOS's filter kills it for.
-/usr/libexec/foxbat/allow-syscalls /usr/share/policy/iptables-seccomp.bpf.policy 172 173 174 175 176 177 178
+/usr/libexec/foxbat/allow-syscalls /usr/share/policy/iptables-seccomp.bpf.policy getpid getppid getuid geteuid getgid getegid gettid
 /usr/libexec/foxbat/fix-dbus
 # No app store for those who chose to build from source.
-if [ "$(cat /etc/foxbat/apps 2>/dev/null)" = source ]; then rm -f /usr/share/applications/foxbat-hangar.desktop /etc/init/foxbat-hangar.conf; fi
-initctl reload-configuration
+if [ "$(cat /etc/foxbat/apps 2>/dev/null)" = source ]; then rm -f /usr/share/applications/foxbat-hangar.desktop; fi
+initctl reload-configuration || true        # not while an image is being put together
 if pid=$(pgrep -of '/usr/sbin/sshd -D') && /usr/sbin/sshd -t; then kill -HUP "$pid"; fi

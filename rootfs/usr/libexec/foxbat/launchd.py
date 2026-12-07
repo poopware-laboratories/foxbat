@@ -16,6 +16,9 @@ AT_START = "/run/foxbat-apps.json"     # the apps there were when the desktop st
 WALLPAPERS = "/usr/share/foxbat/wallpapers"
 SKIP = re.compile(r"^(foot|foot-server|footclient|xfce4-about|org\.xfce\.mousepad-settings|org\.freedesktop\.Xwayland|bssh|bvnc|avahi-discover|cups|Waydroid|waydroid\..*)$")
 
+# Apps that are web pages: where they are on Hangar's server.
+PAGES = {"foxbat-hangar": "", "foxbat-maintenance": "maintenance/"}
+
 # Settings that take away what needs a Google account and an Android phone.
 NO_PHONE = {"phone_hub": {"allowed": False}, "phone_hub_notifications": {"allowed": False}, "phone_hub_camera_roll": {"allowed": False},
             "phone_hub_task_continuation": {"allowed": False}, "easy_unlock": {"allowed": False}, "tether": {"allowed": False},
@@ -52,9 +55,9 @@ def desktop_files():
 
 
 def app_url(name):
-    if name == "foxbat-hangar":              # the app store is a web page
+    if name in PAGES:
         try:
-            return f"http://127.0.0.1:7027/{open('/usr/foxbat/hangar-secret').read().strip()}/"
+            return f"http://127.0.0.1:7027/{open('/usr/foxbat/hangar-secret').read().strip()}/{PAGES[name]}"
         except OSError:
             pass
     return f"http://127.0.0.1:{PORT}/{secret()}/{name}/"
@@ -158,7 +161,7 @@ def generate():
         icon(e, f"{tmp}/{name}.png")
         json.dump({"app_url": url, "launch_container": "window", "user_type": ["unmanaged", "managed", "child"],
                    "only_use_offline_manifest": True,
-                   "offline_manifest": {"name": e["Name"], "start_url": url, "scope": url, "display": "standalone" if name == "foxbat-hangar" else "minimal-ui",
+                   "offline_manifest": {"name": e["Name"], "start_url": url, "scope": url, "display": "standalone" if name in PAGES else "minimal-ui",
                                         "icon_any_pngs": [name + ".png"], "theme_color_argb_hex": "FF12223C"}},
                   open(f"{tmp}/{name}.json", "w"), indent=1)
     subprocess.run(["chown", "-R", "root:chronos", tmp])
@@ -170,7 +173,7 @@ def generate():
 
 def announce():
     """Chrome reads its list of apps when someone signs in. Have it add the ones installed since then."""
-    names = [n for n in desktop_files() if n != "foxbat-hangar"]
+    names = [n for n in desktop_files() if n not in PAGES]
     if not os.path.exists(AT_START):
         with open(AT_START, "w") as f:
             json.dump(names, f)

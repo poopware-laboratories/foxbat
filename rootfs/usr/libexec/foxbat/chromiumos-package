@@ -148,7 +148,10 @@ def check():
     if os.sysconf("SC_PAGE_SIZE") > 4096:       # Apple computers. Chrome is run with 4 KB pages there; the sound server can't be.
         files = [f"{DST}/usr/bin/cras", f"{DST}/usr/bin/cras_test_client", *glob.glob(f"{DST}/usr/lib64/libcras.so*"), *glob.glob(f"{DST}/usr/lib64/alsa-lib/*cras*")]
         subprocess.run([f"{HERE}/any-page-size", *(f for f in files if os.path.isfile(f) and not os.path.islink(f))], check=True)
-    for cmd in (["/bin/bash", "-c", "true"], [f"{HERE}/pages-4k", f"{DST}/opt/google/chrome/chrome", "--version"]):
+    tries = [["/bin/bash", "-c", "true"], [f"{HERE}/pages-4k", f"{DST}/opt/google/chrome/chrome", "--version"]]
+    if os.path.exists("/qemu-arm"):         # putting an x86-64 image together on ARM: emulated, Chrome doesn't start
+        tries.pop()
+    for cmd in tries:
         p = subprocess.run(cmd, env={"PATH": "/usr/bin", "HOME": "/tmp", "LD_LIBRARY_PATH": f"{libs}:{DST}/usr/lib64"}, capture_output=True, text=True)
         if p.returncode:
             sys.exit(f"{os.path.basename(cmd[0])} doesn't start with this ChromiumOS's libraries: {p.stderr.strip()[-300:]}")
@@ -191,8 +194,7 @@ def foxbat():
         if "max_messages_per_connection" in s:
             with open(f, "w", errors="surrogateescape") as h:
                 h.write(re.sub(r'(?m)^.*<limit name="max_messages_per_connection".*\n', "", s))
-    if os.uname().machine == "aarch64":
-        subprocess.run([f"{HERE}/allow-syscalls", f"{DST}/usr/share/policy/iptables-seccomp.bpf.policy", *map(str, range(172, 179))], check=True)
+    subprocess.run([f"{HERE}/allow-syscalls", f"{DST}/usr/share/policy/iptables-seccomp.bpf.policy", *"getpid getppid getuid geteuid getgid getegid gettid".split()], check=True)
     for job in GOOGLE_ONLY:
         if os.path.exists(f"{DST}/etc/init/{job}.conf"):
             with open(f"{DST}/etc/init/{job}.override", "w") as f:

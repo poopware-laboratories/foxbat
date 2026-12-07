@@ -1,22 +1,6 @@
 "use strict";
-const view = document.getElementById("view"), q = document.getElementById("q"), toast = document.getElementById("toast");
-let jobs = [], turn = 0, watching = null, shown = null;
-
-function el(tag, props, ...kids) {
-  const e = document.createElement(tag);
-  for (const [k, v] of Object.entries(props || {}))
-    if (k === "class") e.className = v; else if (k.startsWith("on")) e.addEventListener(k.slice(2), v); else if (v !== null && v !== undefined && v !== false) e.setAttribute(k, v);
-  for (const c of kids.flat(9)) if (c !== null && c !== undefined && c !== false) e.append(c);
-  return e;
-}
-async function get(path) { const r = await fetch(path, {cache: "no-store"}); if (!r.ok) throw Error("Hangar couldn't load this."); return r.json(); }
-async function ask(what, id) {
-  const r = await fetch("api/do", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({what, id: id || ""})});
-  if (!r.ok) return say("That didn't work. Try again.");
-  watch();
-}
-let toastTimer;
-function say(t) { toast.textContent = t; toast.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => toast.hidden = true, 6000); }
+const q = document.getElementById("q");
+let turn = 0;
 
 const colors = ["#2b5bc4", "#a23b72", "#2e7d4f", "#b4541a", "#6a4bb8", "#1f7a8c", "#8c3b3b", "#4d6b1f"];
 function icon(a) {
@@ -28,9 +12,12 @@ function icon(a) {
 const link = a => "#/app/" + encodeURIComponent(a.id);
 const tile = a => el("a", {class: "app", href: link(a)}, icon(a), el("div", {}, el("b", {}, a.name), el("span", {}, a.summary || a.by), a.installed ? el("em", {}, "Installed") : a.kind === "gentoo" ? el("em", {}, "Gentoo package") : null));
 const grid = apps => el("div", {class: "grid"}, apps.map(tile));
-const jobFor = id => jobs.findLast(j => j.app === id && (j.state === "waiting" || j.state === "working"));
-const size = n => n > 1e9 ? (n / 1e9).toFixed(1) + " GB" : n > 1e6 ? Math.round(n / 1e6) + " MB" : Math.max(1, Math.round(n / 1e3)) + " KB";
 
+const WAYS = {
+  flathub: {name: "Flathub", verb: "Install", about: "The developers' version, kept apart from the rest of the system. Usually the newest."},
+  binary: {name: "Gentoo, ready-made", verb: "Install", about: "Part of the system, and built by Gentoo. Takes the least space."},
+  compile: {name: "Gentoo, built here", verb: "Compile", about: "Compiled on this computer, for this computer. Small apps take minutes; big ones can take hours."},
+};
 const pages = {
   async ""() {
     const h = await get("api/home");
@@ -57,12 +44,20 @@ const pages = {
       jobs.filter(j => j.state === "failed").slice(-3).map(j => el("div", {class: "row"}, el("div", {}, el("b", {}, j.name), el("p", {class: "bad"}, j.note))))];
   },
   async app(id) {
-    const a = await get("api/app?id=" + encodeURIComponent(id)), j = jobFor(id), failed = jobs.findLast(x => x.app === id);
-    const act = el("div", {class: "act"});
-    if (j) act.append(el("div", {}, el("p", {}, j.note), progress(j)));
-    else if (a.installed) act.append(...(a.open ? [el("button", {onclick: () => window.open(a.open)}, "Open")] : []), a.removable ? el("button", {class: "soft", onclick: () => ask("remove", id)}, "Remove") : el("button", {class: "soft", disabled: true}, "Part of Foxbat"));
-    else act.append(el("button", {onclick: e => a.kind === "gentoo" ? check(a, act, e.target) : ask("install", id)}, "Install"));
+    const a = await get("api/app?id=" + encodeURIComponent(id));
+    const act = el("div", {class: "act"}), busy = a.ways.map(w => jobFor(w.id)).find(Boolean), in_ = a.ways.find(w => w.installed);
+    const start = (w, box, b) => w.how === "flathub" ? ask("install", w.id, "flathub") : check(w, box, b);
+    if (busy) act.append(el("div", {}, el("p", {}, busy.note), progress(busy)));
+    else if (in_) act.append(...(in_.open ? [el("button", {onclick: () => window.open(in_.open)}, "Open")] : []), in_.removable ? el("button", {class: "soft", onclick: () => ask("remove", in_.id)}, "Remove") : el("button", {class: "soft", disabled: true}, "Part of Foxbat"));
+    else if (a.ways.length) act.append(el("button", {onclick: e => start(a.ways[0], act, e.target)}, WAYS[a.ways[0].how].verb));
+    const failed = jobs.findLast(x => a.ways.some(w => w.id === x.app));
     if (failed && failed.state === "failed") act.append(el("p", {class: "bad"}, failed.note));
+    const choices = a.ways.map(w => {
+      const box = el("div", {class: "way-act"}), other = a.ways.some(x => x !== w && x.id === w.id && x.installed);
+      if (w.installed) { box.append(el("span", {class: "tag"}, "✓ Installed")); if (w.removable && w !== in_) box.append(el("button", {class: "soft", disabled: busy, onclick: () => ask("remove", w.id)}, "Remove")); }
+      else box.append(el("button", {class: "soft", disabled: busy, onclick: e => start(w, box, e.target)}, other ? "Switch to this" : WAYS[w.how].verb));
+      return el("div", {class: "row"}, el("div", {}, el("b", {}, WAYS[w.how].name), el("p", {}, WAYS[w.how].about), el("p", {}, [w.version && "Version " + w.version, w.size && size(w.size) + " to download"].filter(Boolean).join(" · "))), box);
+    });
     const list = [];
     for (const p of a.about || []) {
       if (!p.item) list.push(el("p", {}, p.text));
@@ -70,18 +65,19 @@ const pages = {
     }
     const fact = (t, v) => v ? el("div", {}, el("b", {}, v), t) : null;
     return [el("div", {class: "top"}, icon(a), el("div", {}, el("h1", {}, a.name), el("p", {}, a.by, a.checked && el("span", {class: "tag"}, "  ✓ Verified"))), act),
-      el("div", {class: "facts"}, fact("Version", a.have || a.version), fact("From", a.kind === "flatpak" ? "Flathub" : "Gentoo"), fact("Download", a.size && size(a.size)), fact("License", (a.license || "").slice(0, 40))),
+      el("div", {class: "facts"}, fact("Version", a.ways[0]?.version || a.version), fact("From", a.ways[0]?.how === "flathub" ? "Flathub" : "Gentoo"), fact("Download", a.size && size(a.size)), fact("License", (a.license || "").slice(0, 40))),
+      choices.length ? [el("h2", {}, choices.length > 1 ? "Choose how to get it" : "How you get it"), el("div", {class: "ways"}, choices)] : null,
       a.pictures?.length ? el("div", {class: "shots"}, a.pictures.map(p => el("img", {src: p, alt: "", loading: "lazy"}))) : null,
       el("div", {class: "about"}, el("h2", {}, a.summary), list, a.home && a.home.startsWith("https://") && el("p", {}, el("a", {href: a.home, target: "_blank", rel: "noreferrer"}, "Website")))];
   },
 };
-function progress(j) { const i = el("i"); i.style.width = j.percent + "%"; return el("div", {class: "bar"}, i); }
-async function check(a, act, button) {
+async function check(w, box, button) {
   button.disabled = true; button.textContent = "Checking…";
+  const go = () => ask("install", w.id, w.how);
   try {
-    const p = await get("api/plan?id=" + encodeURIComponent(a.id));
-    if (p.ok && !p.build.length) return ask("install", a.id);
-    act.replaceChildren(p.ok ? el("div", {}, el("p", {}, `${p.build.length} of ${p.build.length + p.ready.length} parts must be built on this computer, which can take a while.`), el("button", {onclick: () => ask("install", a.id)}, "Install anyway")) : el("p", {class: "bad"}, p.why));
+    const p = await get(`api/plan?id=${encodeURIComponent(w.id)}&how=${w.how}`), n = p.ok && p.build.length;
+    if (p.ok && (!n || (w.how === "compile" && n === 1))) return go();
+    box.replaceChildren(p.ok ? el("div", {}, el("p", {}, `${n} of ${n + p.ready.length} parts must be built on this computer, which can take a while.`), el("button", {onclick: go}, w.how === "compile" ? "Compile" : "Install anyway")) : el("p", {class: "bad"}, p.why));
   } catch (e) { say(e.message); draw(); }
 }
 async function draw(keep) {
@@ -103,7 +99,6 @@ async function poll() {
   if (state !== shown) { shown = state; if (/^#\/(app|updates)/.test(location.hash) || (location.hash.length < 3 && jobs.some(j => j.what === "look" && j.state === "done") && old.some(j => j.what === "look" && j.state !== "done"))) draw(true); }
   if (!jobs.some(j => j.state === "waiting" || j.state === "working")) { clearInterval(watching); watching = null; badge(); }
 }
-function watch() { if (!watching) watching = setInterval(poll, 1000); poll(); }
 async function badge() { try { const u = await get("api/updates"), n = (u.flatpak || []).length + (u.groups || []).reduce((s, g) => s + (g.count || 1), 0), b = document.getElementById("badge"); b.hidden = !n; b.textContent = n; } catch {} }
 let typing;
 q.addEventListener("input", () => { clearTimeout(typing); typing = setTimeout(() => q.value.trim() && (location.hash = "#/search/" + encodeURIComponent(q.value.trim())), 250); });

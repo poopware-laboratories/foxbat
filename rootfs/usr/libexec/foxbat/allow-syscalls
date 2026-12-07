@@ -1,13 +1,15 @@
 #!/usr/bin/python3
-"""Let a ChromiumOS seccomp filter (raw BPF) also accept the given arm64 calls.
+"""Let a ChromiumOS seccomp filter (raw BPF) also accept the given calls.
 
 ChromiumOS sandboxes its own builds of some tools; Gentoo's builds of the same
 tools make a few harmless calls the filter never saw. Adds only those, in
 front of the original filter. Keeps the original as FILE.chromiumos.
-Usage: allow-syscalls FILE NUMBER..."""
+Usage: allow-syscalls FILE NAME..."""
 import os, shutil, struct, sys
 
-path, numbers = sys.argv[1], [int(n) for n in sys.argv[2:]]
+NUMBERS = {"aarch64": dict(getpid=172, getppid=173, getuid=174, geteuid=175, getgid=176, getegid=177, gettid=178),
+           "x86_64": dict(getpid=39, getppid=110, getuid=102, geteuid=107, getgid=104, getegid=108, gettid=186)}[os.uname().machine]
+path, numbers = sys.argv[1], [NUMBERS[n] for n in sys.argv[2:]]
 orig = path + ".chromiumos"
 if not os.path.exists(orig):
     shutil.copy2(path, orig)

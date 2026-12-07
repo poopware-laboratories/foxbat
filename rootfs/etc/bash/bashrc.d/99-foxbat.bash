@@ -11,3 +11,16 @@ if [[ $- == *i* && -t 1 && -z $FOXBAT_HELLO && $TERM != dumb && $TERM != linux &
 	export FOXBAT_HELLO=1
 	fastfetch
 fi
+# Say which package a missing command is in, when they have the same name.
+if [[ $- == *i* ]]; then
+	command_not_found_handle() {
+		echo "$1: command not found" >&2
+		local p
+		for p in /var/db/repos/*/*/"${1//[!A-Za-z0-9_+-]/?}"/; do
+			[[ -d $p && $p != */"licenses"/* && $p != */eclass/* && $p != */metadata/* && $p != */profiles/* ]] || continue
+			p=${p#/var/db/repos/*/}
+			echo "To get it: foxbat install ${p%/}" >&2
+		done
+		return 127
+	}
+fi

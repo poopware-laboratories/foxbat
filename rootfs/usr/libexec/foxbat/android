@@ -1,0 +1,31 @@
+#!/bin/bash
+# Opens Android. The first time, it has to be downloaded.
+if [ -e /usr/foxbat/waydroid/images/system.img ]; then exec /usr/bin/waydroid show-full-ui; fi
+if [ "${1:-}" != download ]; then exec foot -W 84x22 -a foxbat-android -T "Android" "$0" download; fi
+done_() { echo; read -r -p "Press Enter to close this window. "; exit; }
+echo "Android isn't on this computer yet. It's about 1 GB to download, from the Waydroid project."
+echo
+read -r -p "Download it? Your password is needed. [y/N] " yes
+[[ $yes == [yY]* ]] || exit 0
+sudo /bin/bash -c '
+	set -e
+	mkdir -p /usr/foxbat/waydroid
+	[ -e /var/lib/waydroid ] || ln -s /usr/foxbat/waydroid /var/lib/waydroid
+	if [ "$(df --output=avail -B1G /usr/foxbat | tail -n 1)" -lt 4 ]; then echo "It needs 4 GB of free space."; exit 1; fi
+	waydroid init
+	# The processor draws, whatever the graphics.
+	python3 - <<P
+import configparser
+f = "/var/lib/waydroid/waydroid.cfg"
+c = configparser.ConfigParser()
+c.read(f)
+if "properties" not in c: c.add_section("properties")
+c["properties"].update({"ro.hardware.gralloc": "default", "ro.hardware.egl": "swiftshader", "persist.waydroid.multi_windows": "false"})
+c.write(open(f, "w"))
+P
+	waydroid upgrade --offline
+	initctl start foxbat-android || true
+	sleep 5
+' || { echo; echo "Android couldn't be set up."; done_; }
+echo "Starting Android."
+setsid waydroid show-full-ui >/dev/null 2>&1 & sleep 3

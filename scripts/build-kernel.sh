@@ -1,6 +1,6 @@
 #!/bin/bash
 # Runs inside Foxbat. Builds a mainline kernel (Gentoo sources) for the VM, starting from ChromiumOS's config.
-# Usage: build-kernel.sh 7.3.7 [16k] (16 KB memory pages, as on Apple computers)
+# Usage: build-kernel.sh 7.3.8 [16k] (16 KB memory pages, as on Apple computers)
 #    Output: /boot/vmlinuz-<release>, /lib/modules/<release>
 set -euo pipefail
 ver=$1 pages=${2:-4k}
@@ -12,28 +12,7 @@ src=/usr/src/linux-$ver-gentoo
 out=/usr/foxbat/tmp/kernel-$ver-$pages
 mkdir -p "$out"; cd "$src"
 cp /usr/foxbat/config-5.15 "$out/.config"
-# A QEMU window asks the guest to change its screen size whenever the window changes, which makes
-# the desktop glitch. virtio_gpu.width= and virtio_gpu.height= make Foxbat keep one size instead.
-python3 - <<'P'
-f = "drivers/gpu/drm/virtio/virtgpu_vq.c"; s = open(f).read()
-if "foxbat_width" not in s:
-    old = "\t\tvgdev->outputs[i].info = resp->pmodes[i];\n"
-    assert s.count(old) == 1
-    s = s.replace(old, old + """\t\tif (i == 0 && foxbat_width && foxbat_height) {
-\t\t\tvgdev->outputs[i].info.enabled = cpu_to_le32(1);
-\t\t\tvgdev->outputs[i].info.r.width = cpu_to_le32(foxbat_width);
-\t\t\tvgdev->outputs[i].info.r.height = cpu_to_le32(foxbat_height);
-\t\t}
-""")
-    at = s.index("static void virtio_gpu_cmd_get_display_info_cb")
-    s = s[:at] + """static unsigned int foxbat_width, foxbat_height;
-module_param_named(width, foxbat_width, uint, 0444);
-module_param_named(height, foxbat_height, uint, 0444);
-
-""" + s[at:]
-    s = s.replace("#include <linux/dma-mapping.h>\n", "#include <linux/dma-mapping.h>\n#include <linux/moduleparam.h>\n", 1)
-    open(f, "w").write(s)
-P
+/usr/libexec/foxbat/patch-kernel "$src"
 c() { scripts/config --file "$out/.config" "$@"; }
 # Hardware a virtual machine never has
 for o in $(sed -n 's/^CONFIG_\(ARCH_[A-Z0-9_]*\)=y$/\1/p' "$out/.config" | grep -E '^ARCH_(MEDIATEK|ROCKCHIP|QCOM|TEGRA|SUNXI|MESON|BCM|EXYNOS|HISI|MVEBU|RENESAS|SPRD|XGENE|ZYNQMP|LAYERSCAPE|MXC|K3|KEEMBAY|INTEL_SOCFPGA|UNIPHIER|VISCONTI|THUNDER|ALPINE|AGILEX|SEATTLE|STRATIX10|SYNQUACER|VEXPRESS|VULCAN|BERLIN|S32|APPLE)'); do c -d "$o"; done

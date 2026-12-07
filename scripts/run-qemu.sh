@@ -15,7 +15,7 @@ extra=()
 [ -n "${EXTRA_DISK:-}" ] && extra=(-drive "if=none,id=hd2,format=qcow2,discard=unmap,file=$EXTRA_DISK" -device virtio-blk-pci,drive=hd2)
 exec qemu-system-aarch64 \
   -name Foxbat -machine virt -accel hvf -cpu host -smp "${CPUS:-8}" -m "${MEM:-6144}" \
-  -kernel "${KERNEL:-$img/vmlinuz-7.3.7-foxbat}" \
+  -kernel "${KERNEL:-$img/vmlinuz-7.3.8-foxbat}" \
   -append "root=${ROOTDEV:-/dev/vda3} rootwait ${ROOTMODE:-ro} noresume init=${INIT:-/sbin/init} ${CROS_ARGS-cros_efi cros_debug} noinitrd console=tty1 console=ttyAMA0,115200 loglevel=6 arm64.nopauth virtio_gpu.width=${size%x*} virtio_gpu.height=${size#*x} ${EXTRA_CMDLINE:-}" \
   -drive "if=none,id=hd,format=qcow2,discard=unmap,file=$disk" -device virtio-blk-pci,drive=hd ${extra[@]+"${extra[@]}"} \
   -audiodev "${AUDIO:-coreaudio},id=snd" -device virtio-sound-pci,audiodev=snd \

@@ -1,0 +1,184 @@
+#!/usr/bin/python3
+"""Looks at this computer and writes the make.conf settings that suit it. Experimental.
+
+  foxbat-tune            show what it found and what it would set
+  foxbat-tune apply      set it
+  foxbat-tune undo       take its settings out again
+
+Its settings go in a block at the end of /etc/portage/make.conf, so they win. The rest of the file stays as it is.
+Settings that would stop Gentoo's ready-made packages from fitting are only made if you build from source."""
+import glob, json, os, platform, re, shutil, subprocess, sys, tempfile
+
+CONF, BINHOST = "/etc/portage/make.conf", "/etc/portage/binrepos.conf/gentoo.conf"
+BEGIN, END = "# Foxbat tuner: begin (change with foxbat-tune)\n", "# Foxbat tuner: end\n"
+X86 = platform.machine() == "x86_64"
+GIB = 1 << 30
+# Portage's names for what the processor can do, and Linux's where they differ.
+CPU_X86 = {n: n for n in "aes avx avx2 avx512bw avx512cd avx512dq avx512f avx512vl f16c mmx mmxext popcnt sse sse2 sse4_1 sse4_2 sse4a ssse3 fma4 xop 3dnow 3dnowext".split()} | \
+    {"sse3": "pni", "pclmul": "pclmulqdq", "fma3": "fma", "sha": "sha_ni", "rdrand": "rdrand", "avx512vbmi": "avx512vbmi", "avx512_vnni": "avx512_vnni", "avx_vnni": "avx_vnni", "vpclmulqdq": "vpclmulqdq"}
+CPU_ARM = {"neon": "asimd", "aes": "aes", "sha1": "sha1", "sha2": "sha2", "crc32": "crc32", "asimddp": "asimddp", "asimdhp": "asimdhp", "asimdfhm": "asimdfhm", "i8mm": "i8mm", "sve": "sve", "sve2": "sve2"}
+ALWAYS_ARM = "edsp thumb vfp vfpv3 vfpv4 vfp-d32 v4 v5 v6 v7 v8 thumb2".split()
+V3 = set("cx16 lahf_lm popcnt pni ssse3 sse4_1 sse4_2 avx avx2 bmi1 bmi2 f16c fma abm movbe xsave".split())
+GPUS = {"0x8086": ("Intel", "intel"), "0x1002": ("AMD", "amdgpu radeonsi"), "0x10de": ("NVIDIA", "nouveau"), "0x1af4": ("a virtual machine's", "virgl"), "0x15ad": ("VMware's", "vmware")}
+
+
+class Problem(Exception):
+    pass
+
+
+def read(path):
+    try:
+        with open(path) as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def compiles(flags):
+    """Can the compiler make a program with these, and does it run?"""
+    with tempfile.TemporaryDirectory(dir="/usr/foxbat/tmp" if os.access("/usr/foxbat/tmp", os.W_OK) else None) as d:   # programs in /tmp may not run
+        src = "#include <math.h>\n#include <stdio.h>\nint main(int n, char **v){double s=0;for(int i=n;i<5000;i++)s+=sqrt(i)*i;float a[64];for(int i=0;i<64;i++)a[i]=i*s;return a[n]<0;}\n"
+        p = subprocess.run(["gcc", *flags.split(), "-O3", "-xc", "-", "-o", d + "/t", "-lm"], input=src, text=True, capture_output=True)
+        return p.returncode == 0 and subprocess.run([d + "/t"], capture_output=True).returncode == 0
+
+
+def native():
+    """What the compiler calls this processor, spelled out."""
+    p = subprocess.run(["gcc", "-###", "-march=native" if X86 else "-mcpu=native", "-xc", "/dev/null", "-c"], capture_output=True, text=True)
+    found = [m for m in re.findall(r'"?-(m(?:arch|cpu|tune)=[\w.+-]+)"?', p.stderr) if "native" not in m]
+    if X86:
+        # It also lists every feature one by one; the processor's name implies nearly all of them, and "native" the rest.
+        name = next((m for m in found if m.startswith("march=")), None)
+        tries = ["-march=native"] + (["-" + name] if name else [])
+    else:
+        # Not SME: programs get nothing from it by themselves, and it doesn't always work in virtual machines.
+        tries = []
+        for m in found:
+            v = re.sub(r"\+sme[\w-]*", "", m)
+            if v.startswith("mcpu=generic"):
+                v = v.replace("mcpu=generic-", "march=")
+            tries.append("-" + v)
+    for t in dict.fromkeys(tries):
+        if re.fullmatch(r"-m\w+=[\w.+-]+", t) and compiles(t):
+            return t
+    return ""
+
+
+def look():
+    cpu = read("/proc/cpuinfo")
+    has = set(re.search(r"^(?:flags|Features)\s*:\s*(.*)$", cpu, re.M)[1].split()) if re.search(r"^(flags|Features)", cpu, re.M) else set()
+    mac = re.search(r'^MODEL="(.*)"', read("/etc/foxbat/mac"), re.M)
+    name = re.search(r"^model name\s*:\s*(.*)$", cpu, re.M)
+    maker = re.search(r"^CPU implementer\s*:\s*(\S+)", cpu, re.M)
+    gpus = []
+    for c in glob.glob("/sys/bus/pci/devices/*/class"):
+        if read(c).startswith("0x03"):
+            v = read(os.path.dirname(c) + "/vendor").strip()
+            if v in GPUS and v not in gpus:
+                gpus.append(v)
+    return {"cpu": name[1].strip() if name else mac[1] if mac else "Apple silicon" if maker and maker[1] == "0x61" else "ARM processor", "has": has, "cores": os.cpu_count() or 1,
+            "memory": os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE"), "gpus": gpus, "source": read("/etc/foxbat/apps").strip() == "source"}
+
+
+def settings(c):
+    """[(name, value, why)], and whether the faster set of ready-made packages fits."""
+    out = []
+    # A big compiler job takes about 1.25 GB. Less than one core's worth of memory still has to work.
+    jobs = max(1, min(c["cores"], int(c["memory"] // (1.25 * GIB))))
+    out.append(("MAKEOPTS", f"-j{jobs} -l{c['cores']}", f"{jobs} things at once: {c['cores']} cores, {c['memory'] / GIB:.0f} GB of memory"))
+    flag = native()
+    base = "-O2 -pipe" + (f" {flag}" if flag else "")
+    out.append(("COMMON_FLAGS", base, "made for exactly this processor" if flag else "the compiler doesn't know this processor, so nothing special"))
+    out += [(n, "${COMMON_FLAGS}", "") for n in ("CFLAGS", "CXXFLAGS", "FCFLAGS", "FFLAGS")]
+    if flag and X86:        # elsewhere Rust does not always get "native" right
+        out.append(("RUSTFLAGS", "-C target-cpu=native", "the same, for programs in Rust"))
+    out.append(("PORTAGE_NICENESS", "19", "building doesn't slow the desktop down"))
+    if c["source"]:
+        want = CPU_X86 if X86 else CPU_ARM
+        flags = [k for k, v in want.items() if v in c["has"]] + ([] if X86 else ALWAYS_ARM)
+        out.append(("CPU_FLAGS_X86" if X86 else "CPU_FLAGS_ARM", " ".join(sorted(flags)), "features apps can use"))
+        if c["gpus"]:
+            out.append(("VIDEO_CARDS", " ".join(dict.fromkeys(w for g in c["gpus"] for w in GPUS[g][1].split())), "graphics: " + ", ".join(GPUS[g][0] for g in c["gpus"])))
+    return out, X86 and not c["source"] and V3 <= c["has"]
+
+
+def without_block(text):
+    return re.sub(re.escape(BEGIN) + r"(?s:.*?)" + re.escape(END), "", text)
+
+
+def block(items):
+    return BEGIN + "".join(f'{n}="{v}"\n' for n, v, _ in items) + END
+
+
+def replace(path, text):
+    with open(path + ".new", "w") as f:
+        f.write(text)
+    shutil.copymode(path, path + ".new")
+    os.replace(path + ".new", path)
+
+
+def binhost(v3):
+    if X86 and os.path.exists(BINHOST):
+        t = read(BINHOST)
+        n = re.sub(r"(/binpackages/[\d.]+/)x86-64(?:-v3)?(?=/?\s)", r"\1x86-64" + ("-v3" if v3 else ""), t)
+        if n != t:
+            replace(BINHOST, n)
+
+
+def check(items):
+    p = subprocess.run(["portageq", "envvar", "MAKEOPTS", "CFLAGS"], capture_output=True, text=True)
+    want = dict((n, v) for n, v, _ in items)
+    return p.returncode == 0 and want["MAKEOPTS"] in p.stdout and want["COMMON_FLAGS"] in p.stdout
+
+
+def apply():
+    items, v3 = settings(look())
+    old = read(CONF)
+    replace(CONF, without_block(old).rstrip("\n") + "\n" + block(items))
+    if not check(items):
+        replace(CONF, old)
+        raise Problem("Portage didn't accept the new settings, so make.conf is as it was.")
+    binhost(v3)
+    print("make.conf now suits this computer. Apps you build from now on use it.")
+
+
+def undo():
+    old = read(CONF)
+    if without_block(old) == old:
+        return print("foxbat-tune hasn't changed make.conf.")
+    replace(CONF, without_block(old))
+    binhost(False)
+    print("foxbat-tune's settings were removed.")
+
+
+def report():
+    c = look()
+    items, v3 = settings(c)
+    text = read(CONF)
+    was = re.search(re.escape(BEGIN) + r"(?s:(.*?))" + re.escape(END), text)
+    return {"cpu": c["cpu"], "cores": c["cores"], "memory": c["memory"], "gpus": [GPUS[g][0] for g in c["gpus"]], "source": c["source"],
+            "settings": [{"name": n, "value": v, "why": w} for n, v, w in items if w] + ([{"name": "Ready-made packages", "value": "x86-64-v3", "why": "faster ones, for newer processors"}] if v3 else []),
+            "applied": bool(was), "current": bool(was) and BEGIN + was[1] + END == block(items)}
+
+
+def main():
+    a = sys.argv[1:]
+    if a in (["apply"], ["undo"]):
+        if os.geteuid():
+            os.execvp("sudo", ["sudo", os.path.realpath(__file__), *a])
+        return apply() if a == ["apply"] else undo()
+    if a not in ([], ["--json"]):
+        sys.exit(__doc__)
+    r = report()
+    if a:
+        return print(json.dumps(r))
+    print(f"{r['cpu']}, {r['cores']} cores, {r['memory'] / GIB:.0f} GB of memory" + (f", {', '.join(r['gpus'])} graphics" if r["gpus"] else ""))
+    for s in r["settings"]:
+        print(f'  {s["name"]}="{s["value"]}"' + f"\n      {s['why']}")
+    print("These are in use." if r["current"] else "To use these: foxbat-tune apply")
+
+
+try:
+    main()
+except (Problem, OSError) as e:
+    sys.exit(f"foxbat-tune: {e}")

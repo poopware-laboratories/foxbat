@@ -1,0 +1,28 @@
+#!/bin/bash
+# One command for looking after Foxbat.
+set -euo pipefail
+root() { if [ "$(id -u)" = 0 ]; then "$@"; else sudo "$@"; fi; }
+usage() { cat <<'U'
+foxbat install APP...     get apps: ready-made if there is one, built here if not
+foxbat compile APP...     build apps on this computer
+foxbat remove APP...
+foxbat search WORD
+foxbat update             update everything except ChromiumOS
+foxbat kernel             see or change the kernel
+foxbat tune               make.conf for this computer (experimental)
+foxbat doctor             find and repair problems
+foxbat clean              free space
+U
+}
+cmd=${1:-help}; [ $# = 0 ] || shift
+case $cmd in
+	install) [ $# -gt 0 ] || { usage; exit 1; }; root emerge --ask --getbinpkg --noreplace "$@" ;;
+	compile) [ $# -gt 0 ] || { usage; exit 1; }; ex=(); for a; do ex+=("--usepkg-exclude=$a" "--getbinpkg-exclude=$a"); done; root emerge --ask --getbinpkg "${ex[@]}" "$@" ;;
+	remove) [ $# -gt 0 ] || { usage; exit 1; }; root emerge --ask --depclean "$@" ;;
+	search) emerge --search --quiet "$@" ;;
+	update) root foxbat-update apply "$@" ;;
+	kernel|tune|doctor) exec "foxbat-$cmd" "$@" ;;
+	clean) exec foxbat-doctor clean ;;
+	help|-h|--help) usage ;;
+	*) usage >&2; exit 1 ;;
+esac

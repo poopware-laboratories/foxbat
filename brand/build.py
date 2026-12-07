@@ -202,14 +202,15 @@ def wallpaper():
 def fastfetch():
     """Fastfetch's own settings, with Foxbat's logo: fastfetch doesn't know Foxbat yet."""
     dest("usr/share/foxbat/logo.txt").write_text(pixel.terminal())
+    RED, GRAY = "38;2;216;36;41", "38;2;139;144;151"
     # Its usual list, which a settings file has to repeat. The account's name isn't the one fastfetch would find, and only one disk is of interest.
-    modules = [{"type": "command", "key": " ", "keyColor": "38;2;255;138;61", "text": "echo ${FOXBAT_USER:-$USER}@$(hostname)"}]
+    modules = [{"type": "command", "key": " ", "keyColor": RED, "text": "echo ${FOXBAT_USER:-$USER}@$(hostname)"}]
     modules += "separator os host kernel uptime packages shell display de wm wmtheme theme icons font cursor terminal terminalfont cpu gpu memory swap".split()
     modules += [{"type": "disk", "folders": "/"}, "localip", "battery", "poweradapter", "locale", "break", "colors"]
     dest("etc/xdg/fastfetch/config.jsonc").write_text(json.dumps({
         "$schema": "https://github.com/fastfetch-cli/fastfetch/raw/dev/doc/json_schema.json",
-        "logo": {"type": "file", "source": "/usr/share/foxbat/logo.txt", "color": {"1": "38;2;255;138;61", "2": "38;2;226;87;28"}},
-        "display": {"color": {"keys": "38;2;255;138;61", "title": "38;2;255;138;61"}}, "modules": modules}, indent=2) + "\n")
+        "logo": {"type": "file", "source": "/usr/share/foxbat/logo.txt", "color": {"1": RED, "2": GRAY}},
+        "display": {"color": {"keys": RED, "title": RED}}, "modules": modules}, indent=2) + "\n")
     for place in ("usr/share/pixmaps/foxbat.svg", "usr/share/icons/hicolor/scalable/apps/foxbat.svg"):
         shutil.copy(HERE / "mark.svg", dest(place))
 

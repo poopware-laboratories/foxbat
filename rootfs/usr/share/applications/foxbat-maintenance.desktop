@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Maintenance
+Comment=Update and look after this computer
+Exec=true
+Icon=/usr/share/foxbat/hangar/maintenance.png
+X-Foxbat-Page=maintenance
+Categories=System;Settings;

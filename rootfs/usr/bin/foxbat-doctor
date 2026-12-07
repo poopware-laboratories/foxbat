@@ -1,0 +1,144 @@
+#!/usr/bin/python3
+"""Finds and repairs what goes wrong when Gentoo and ChromiumOS share a computer.
+
+  foxbat-doctor           look
+  foxbat-doctor fix       repair what can be repaired
+  foxbat-doctor clean     free space: downloads, build leftovers, unused Flatpak parts"""
+import glob, json, os, re, shutil, subprocess, sys
+
+BIND = "db/pkg db/repos cache/distfiles cache/binpkgs cache/binhost cache/edb lib/portage lib/gentoo lib/flatpak".split()
+CHROME = "/opt/google/chrome/chrome"
+PRIVATE = "/usr/lib64/chromeos"
+
+
+def out(*cmd, **kw):
+    return subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, **kw)
+
+
+def run(*cmd):
+    return subprocess.run(cmd, stdin=subprocess.DEVNULL).returncode == 0
+
+
+def mounts():
+    lost = [d for d in BIND if not os.path.ismount("/var/" + d)]
+    return f"{len(lost)} of Portage's folders aren't connected, so it would lose track of what's installed." if lost else None
+
+
+def glibc():
+    # Only a glibc built here has Foxbat's patch. Gentoo's ready-made one doesn't start Chrome.
+    if glob.glob("/var/db/pkg/sys-libs/glibc-*/BINPKGMD5"):
+        return "Gentoo's ready-made C library is installed. The desktop needs Foxbat's, and may not start after a restart."
+
+
+def libraries():
+    if os.path.exists(CHROME):
+        p = out("ldd", CHROME, env={"PATH": "/usr/bin", "LD_LIBRARY_PATH": PRIVATE})
+        lost = sorted(set(re.findall(r"^\s*(\S+) => not found", p.stdout, re.M)))
+        if lost:
+            return "The desktop is missing " + ", ".join(lost[:4]) + ". Don't restart before repairing it."
+
+
+def preserved():
+    try:
+        with open("/var/lib/portage/preserved_libs_registry") as f:
+            n = len(json.load(f))
+    except (OSError, ValueError):
+        return None
+    return f"Some apps still use old versions of {n} libraries." if n else None
+
+
+def configs():
+    return sorted(os.path.join(t, n) for t, _, names in os.walk("/etc") for n in names if re.match(r"\._cfg\d{4}_", n))
+
+
+def settings():
+    n = len(configs())
+    return f"Updates brought {n} new settings file{'s' if n > 1 else ''}. Yours were kept." if n else None
+
+
+def space():
+    free = shutil.disk_usage("/usr/foxbat").free
+    return f"Only {free / 1e9:.1f} GB is free. Building apps needs a few." if free < 4e9 else None
+
+
+def world():
+    p = out("emaint", "--check", "world")
+    return "Portage's list of the apps you picked has some that no longer exist." if p.returncode == 0 and "not installed" in p.stdout else None
+
+
+def fix_mounts():
+    # Through PID 1's job, so shutting down undoes it too.
+    return run("initctl", "start", "foxbat-portage") and not mounts()
+
+
+def fix_glibc():
+    return run("emerge", "--color=n", "--oneshot", "--usepkg=n", "--getbinpkg=n", "--quiet-build=y", "sys-libs/glibc")
+
+
+def fix_libraries():
+    run("/usr/bin/python3", "-I", "/usr/libexec/foxbat/fix-libs")
+    run("ldconfig")
+    return not libraries() or run("/usr/bin/foxbat-update", "repair", "chromiumos")
+
+
+def fix_preserved():
+    return run("emerge", "--color=n", "--getbinpkg", "--quiet-build=y", "@preserved-rebuild")
+
+
+def clean():
+    before = shutil.disk_usage("/usr/foxbat").free
+    if out("pgrep", "-x", "emerge").returncode:         # nothing is being built
+        for d in ("/var/cache/distfiles", "/usr/foxbat/tmp/portage", "/usr/foxbat/tmp/kernel"):
+            for p in glob.glob(d + "/*"):
+                shutil.rmtree(p, ignore_errors=True) if os.path.isdir(p) and not os.path.islink(p) else os.remove(p)
+        # What's been downloaded ready-made is installed already. ChromiumOS's is for undoing an update.
+        for p in glob.glob("/var/cache/binhost/**/*.gpkg.tar", recursive=True):
+            os.remove(p)
+    run("flatpak", "uninstall", "--system", "-y", "--noninteractive", "--unused")
+    out("fstrim", "/")
+    print(f"Freed {max(0, shutil.disk_usage('/usr/foxbat').free - before) / 1e9:.1f} GB.")
+    return True
+
+
+# id, name, check, repair
+CHECKS = [("mounts", "Portage's folders", mounts, fix_mounts), ("glibc", "C library", glibc, fix_glibc), ("libraries", "Desktop's libraries", libraries, fix_libraries),
+          ("preserved", "Apps' libraries", preserved, fix_preserved), ("space", "Free space", space, clean), ("settings", "Settings files", settings, None),
+          ("world", "Your apps", world, lambda: run("emaint", "--fix", "world"))]
+
+
+def look():
+    return [{"id": i, "name": n, "problem": f(), "fix": bool(fix)} for i, n, f, fix in CHECKS]
+
+
+def main():
+    a = sys.argv[1:]
+    if a not in ([], ["--json"], ["fix"], ["clean"]):
+        sys.exit(__doc__)
+    if os.geteuid():
+        os.execvp("sudo", ["sudo", os.path.realpath(__file__), *a])
+    if a == ["--json"]:
+        return print(json.dumps({"checks": look(), "configs": configs()}))
+    if a == ["clean"]:
+        return clean()
+    bad = 0
+    for i, name, check, repair in CHECKS:
+        what = check()
+        if not what:
+            print(f"ok       {name}", flush=True)
+        elif a == ["fix"] and repair:
+            print(f"fixing   {name}: {what}", flush=True)
+            repair()
+            left = check()
+            bad += bool(left)
+            print(f"{'problem' if left else 'fixed'}  {name}" + (f": {left}" if left else ""), flush=True)
+        else:
+            bad += i != "settings"
+            print(f"problem  {name}: {what}", flush=True)
+    for c in configs():
+        print(f"         {c}    (compare: dispatch-conf)")
+    if bad and not a:
+        print("To repair: foxbat-doctor fix")
+    sys.exit(bool(bad))
+
+
+main()

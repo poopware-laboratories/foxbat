@@ -26,3 +26,5 @@ if [[ ${EBUILD_PHASE} == postinst || ${EBUILD_PHASE} == postrm ]] && [[ -z ${ROO
 	python3 -I /usr/libexec/foxbat/fix-libs
 	python3 /usr/libexec/foxbat/launchd.py generate >/dev/null 2>&1
 fi
+# Don't go to sleep while something is being built. The desktop's power manager leaves the computer on while the process named here is running.
+if [[ ${EBUILD_PHASE} == setup && -d /run/lock/power_override && -z ${ROOT%/} ]]; then echo ${PORTAGE_PID:-$PPID} > /run/lock/power_override/foxbat-portage.lock 2>/dev/null || :; fi

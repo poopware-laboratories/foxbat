@@ -1,0 +1,48 @@
+#!/usr/bin/python3
+"""Foxbat's changes to Linux's source code. Safe to run again.  Usage: patch-kernel SOURCE-FOLDER"""
+import os, shutil, sys
+
+os.chdir(sys.argv[1])
+# A QEMU window asks the guest to change its screen size whenever the window changes, which makes
+# the desktop glitch. virtio_gpu.width= and virtio_gpu.height= make Foxbat keep one size instead.
+f = "drivers/gpu/drm/virtio/virtgpu_vq.c"; s = open(f).read()
+if "foxbat_width" not in s:
+    old = "\t\tvgdev->outputs[i].info = resp->pmodes[i];\n"
+    assert s.count(old) == 1
+    s = s.replace(old, old + """\t\tif (i == 0 && foxbat_width && foxbat_height) {
+\t\t\tvgdev->outputs[i].info.enabled = cpu_to_le32(1);
+\t\t\tvgdev->outputs[i].info.r.width = cpu_to_le32(foxbat_width);
+\t\t\tvgdev->outputs[i].info.r.height = cpu_to_le32(foxbat_height);
+\t\t}
+""")
+    at = s.index("static void virtio_gpu_cmd_get_display_info_cb")
+    s = s[:at] + """static unsigned int foxbat_width, foxbat_height;
+module_param_named(width, foxbat_width, uint, 0444);
+module_param_named(height, foxbat_height, uint, 0444);
+
+""" + s[at:]
+    s = s.replace("#include <linux/dma-mapping.h>\n", "#include <linux/dma-mapping.h>\n#include <linux/moduleparam.h>\n", 1)
+    open(f, "w").write(s)
+
+# The firmware's own screen (simpledrm). ChromiumOS knows how to draw on a fixed list of displays; this one works the same way as one it knows.
+f = "drivers/gpu/drm/sysfb/simpledrm.c"
+s = open(f).read().replace('#define DRIVER_NAME\t"simpledrm"', '#define DRIVER_NAME\t"vkms"')
+# It also gets a mouse cursor, which these screens don't have.
+if "foxbat" not in s:
+    shutil.copy("/usr/src/foxbat/simpledrm-cursor.h", "drivers/gpu/drm/sysfb/foxbat-cursor.h")
+    for old, new in (("static const struct drm_plane_helper_funcs simpledrm_primary_plane_helper_funcs = {\n\tDRM_SYSFB_PLANE_HELPER_FUNCS,\n",
+                      '#include "foxbat-cursor.h"\n\nstatic const struct drm_plane_helper_funcs simpledrm_primary_plane_helper_funcs = {\n\tDRM_SYSFB_PLANE_HELPER_FUNCS,\n'
+                      "\t.atomic_update = foxbat_plane_update,\n\t.atomic_disable = foxbat_plane_disable,\n"),
+                     ("\tDRM_SYSFB_CRTC_FUNCS,\n", "\tDRM_SYSFB_CRTC_FUNCS,\n\t.cursor_set = foxbat_cursor_set,\n\t.cursor_move = foxbat_cursor_move,\n")):
+        assert s.count(old) == 1, old
+        s = s.replace(old, new)
+open(f, "w").write(s)
+# And pictures with transparency, as Chrome's are. The transparency is ignored.
+f = "drivers/gpu/drm/sysfb/drm_sysfb_modeset.c"
+s = open(f).read()
+if "foxbat" not in s:
+    for old, new in (("\t\tDRM_FORMAT_XRGB8888,\n\t};", "\t\tDRM_FORMAT_XRGB8888,\n\t\tDRM_FORMAT_ARGB8888, /* foxbat */\n\t};"),
+                     ("\tif (src_format == dst_format) {\n\t\treturn drm_sysfb_memcpy;", "\tif (src_format == DRM_FORMAT_ARGB8888 && dst_format != src_format)\n\t\tsrc_format = DRM_FORMAT_XRGB8888;\n\tif (src_format == dst_format) {\n\t\treturn drm_sysfb_memcpy;")):
+        assert s.count(old) == 1, old
+        s = s.replace(old, new)
+    open(f, "w").write(s)
