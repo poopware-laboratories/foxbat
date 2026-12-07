@@ -3,7 +3,7 @@
 import io, json, os, re, shutil, subprocess
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
-import draw, pixel
+import account, draw, pixel
 from pak import Pak
 
 HERE = Path(__file__).resolve().parent
@@ -118,20 +118,7 @@ def find(pak, *needles):
 
 def local_accounts(pak):
     """Replace ChromeOS's Google account page with a local Foxbat account page."""
-    rid = find(pak, b'id="userCreationDialog"', b"getTemplate")
-    old, comp = pak.get(rid)
-    old = old.decode()
-    html = (HERE / "oobe/user_creation.html").read_text()
-    a, b = old.index("<style"), old.index("<!--_html_template_end_-->")
-    pak.put(rid, (old[:a] + html + old[b:]).encode(), comp)
-
-    rid = find(pak, b'"user-creation-element"', b"customElements.define(UserCreation.is")
-    old, comp = pak.get(rid)
-    old = old.decode()
-    js = (HERE / "oobe/user_creation_class.js").read_text()
-    imp = 'import"//resources/ash/common/cr_elements/cr_input/cr_input.js";'
-    old = old.replace("import", imp + "import", 1)
-    pak.put(rid, (old[:old.index("export class UserCreation ")] + js).encode(), comp)
+    account.put(pak, find)
 
     # Foxbat does not use Google API keys, so do not warn about them.
     rid = find(pak, b"class ApiKeysNoticeElement")

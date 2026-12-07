@@ -50,6 +50,8 @@ done
 # Gentoo's iptables asks for its user and process IDs, which ChromiumOS's filter kills it for.
 /usr/libexec/foxbat/allow-syscalls /usr/share/policy/iptables-seccomp.bpf.policy getpid getppid getuid geteuid getgid getegid gettid
 /usr/libexec/foxbat/fix-dbus
+# Chrome has Foxbat's account page in it.
+[ ! -e /usr/share/foxbat/brand/account.py ] || python3 -B /usr/share/foxbat/brand/account.py || true
 # Nothing erases a Foxbat computer.
 ln -sfn ../libexec/foxbat/no-powerwash /usr/bin/clobber-state
 # No app store for those who chose to build from source.
