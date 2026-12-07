@@ -1,0 +1,56 @@
+name: Image
+# Makes ISOs out of a release's ISOs and what's in this repository. Find them at the bottom of the run's page.
+on:
+  workflow_dispatch:
+    inputs:
+      from:
+        description: The release to start from
+        default: v26.12.0
+      arch:
+        description: For which computers
+        type: choice
+        options: [aarch64, x86_64, both]
+        default: both
+      update:
+        description: Install Gentoo's updates too
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  image:
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ fromJSON(inputs.arch == 'both' && '["aarch64","x86_64"]' || format('["{0}"]', inputs.arch)) }}
+    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - name: Make room
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache /usr/share/swift
+          sudo apt-get update -q && sudo apt-get install -qy squashfs-tools
+          df -h / /mnt
+      - name: Get the last image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FROM: ${{ inputs.from }}
+        run: |
+          gh release download "$FROM" -p 'foxbat-*-${{ matrix.arch }}.iso*'
+          sha256sum -c ./*.sha256
+          mkdir old && mv ./*.iso old/last.iso && rm ./*.sha256
+      - name: Make the new one
+        env:
+          UPDATE: ${{ inputs.update }}
+        run: |
+          v=$(sed -n 's/^VERSION = "\([^"]*\)".*/\1/p' brand/build.py | head -n 1)
+          mkdir out
+          sudo --preserve-env=UPDATE env WORK=/foxbat bash .github/image.sh old/last.iso "out/foxbat-$v-${{ matrix.arch }}.iso"
+          cd out && sudo chown "$USER" ./* && sha256sum -- *.iso > "foxbat-$v-${{ matrix.arch }}.iso.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: foxbat-${{ matrix.arch }}
+          path: out
+          compression-level: 0
+          retention-days: 7
