@@ -4,8 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       from:
-        description: The release to start from
-        default: v26.12.0
+        description: The release to start from (the newest, if empty)
       arch:
         description: For which computers
         type: choice
@@ -37,7 +36,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           FROM: ${{ inputs.from }}
         run: |
-          gh release download "$FROM" -p 'foxbat-*-${{ matrix.arch }}.iso*'
+          [ -n "$FROM" ] || FROM=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq '[.[] | select(.draft | not) | select(any(.assets[]; .name | endswith("-${{ matrix.arch }}.iso")))] | max_by(.published_at).tag_name')
+          echo "Starting from $FROM"
+          for _ in 1 2 3 4; do gh release download "$FROM" --clobber -p 'foxbat-*-${{ matrix.arch }}.iso*' && break; sleep 10; done
           sha256sum -c ./*.sha256
           mkdir old && mv ./*.iso old/last.iso && rm ./*.sha256
       - name: Make the new one
