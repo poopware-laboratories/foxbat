@@ -28,6 +28,10 @@ If the chip doesn't work, Foxbat stops using it by itself:
 
 To choose yourself, hold Esc while the computer starts, and pick **without the graphics chip** or **trying the graphics chip again**. In a terminal, it's `sudo /usr/libexec/foxbat/graphics off`, or `on`.
 
+## Graphics in UTM
+
+UTM's usual display, `virtio-gpu-gl-pci`, can draw. Chrome refuses it, because it has one sample per pixel and OpenGL ES 3 needs four. So Foxbat loads `vm-graphics.c` into Chrome, which says it has four and has it use one. `gpu-test` tries this before the desktop starts, and the processor draws if it fails, if the desktop doesn't come up, or if nobody signed in the first time. To choose yourself: `sudo /usr/libexec/foxbat/graphics on`, or `off`, and restart.
+
 ## What's missing
 
 You can't build the ARM system from nothing: the first one was put together by hand. To make it repeatable:

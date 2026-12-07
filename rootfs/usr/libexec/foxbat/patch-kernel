@@ -24,13 +24,6 @@ module_param_named(height, foxbat_height, uint, 0444);
     s = s.replace("#include <linux/dma-mapping.h>\n", "#include <linux/dma-mapping.h>\n#include <linux/moduleparam.h>\n", 1)
     open(f, "w").write(s)
 
-# A virtual machine's display that can draw (UTM's is one unless told otherwise). ChromiumOS has no driver for it, and the desktop doesn't come up. Use it as a plain display.
-f = "drivers/gpu/drm/virtio/virtgpu_drv.c"; s = open(f).read()
-for feature in ("VIRGL", "RESOURCE_BLOB", "BLOB_ALIGNMENT", "CONTEXT_INIT"):
-    s = s.replace(f"\tVIRTIO_GPU_F_{feature},\n", "")
-assert "VIRTIO_GPU_F_VIRGL," not in s
-open(f, "w").write(s)
-
 # The firmware's own screen (simpledrm). ChromiumOS knows how to draw on a fixed list of displays; this one works the same way as one it knows.
 f = "drivers/gpu/drm/sysfb/simpledrm.c"
 s = open(f).read().replace('#define DRIVER_NAME\t"simpledrm"', '#define DRIVER_NAME\t"vkms"')

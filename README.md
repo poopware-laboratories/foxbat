@@ -62,7 +62,7 @@ scripts/try-image.sh ~/Downloads/foxbat-26.12.0-aarch64.iso foxbat.qcow2
 
 | Computer | Does it work? |
 |---|---|
-| Virtual machine on an Apple silicon Mac | Yes. In UTM, set **Display** to `virtio-gpu-pci` |
+| Virtual machine on an Apple silicon Mac | Yes. In UTM, Foxbat 26.12.0 needs **Display** set to `virtio-gpu-pci`; newer ones don't |
 | PC with Intel or AMD | Experimental |
 | Mac with M1, M2 or M4 | Experimental: see [Foxbat on a Mac](docs/MAC.md) |
 | Other ARM computers | Maybe. Nobody has tried |

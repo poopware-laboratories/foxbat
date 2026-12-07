@@ -11,7 +11,7 @@
 - [ ] Choose a licence
 - [x] Make the GitHub repository public, so computers can update from it
 - [ ] Try the x86-64 ISO on a real PC, and get graphics chips working there
-- [ ] GPU graphics (UTM); everything is drawn by the processor today
+- [x] GPU graphics (UTM)
 - [x] Shelf icons for running Linux and Android apps
 - [ ] Android: an app store such as F-Droid, separate icons per app, a window with a title bar
 
