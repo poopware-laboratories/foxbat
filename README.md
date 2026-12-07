@@ -88,8 +88,8 @@ Either way the app shows up in the launcher on its own, without restarting. If a
 
 | To | Run |
 |---|---|
-| Update everything | Hangar's Updates page, or `sudo foxbat-update` |
-| Undo a ChromiumOS update | `sudo foxbat-update undo chromiumos` |
+| See and install updates | Hangar's Updates page, or `foxbat-update` |
+| Undo a ChromiumOS update | `foxbat-update undo chromiumos` |
 | Open a terminal | <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>T</kbd> |
 | Stop fastfetch saying hello | `touch ~/.hushlogin` |
 
