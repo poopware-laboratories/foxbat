@@ -41,7 +41,7 @@ python_check_deps() {
 src_unpack() {
 	mkdir -p "${S}" || die
 	curl -fsSL --retry 6 --retry-delay 10 "https://chromium.googlesource.com/chromiumos/platform2/+archive/${EGIT_COMMIT}/vm_tools/sommelier.tar.gz" \
-		| tar -xz -C "${S}" || die "download failed"
+		| tar -xzm -C "${S}" || die "download failed"
 }
 
 src_prepare() {

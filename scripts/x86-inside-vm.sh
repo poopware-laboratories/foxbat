@@ -60,9 +60,10 @@ base() {
 }
 
 packages() {
-	hold
+	hold; files
 	get --update --deep --newuse --keep-going $(grep -vE "chromiumos|cowsay|xeyes|media-libs/mesa|gentoo-sources|poopterm|waydroid|sommelier|pahole|dev-lang/rust$" /var/lib/portage/world) sys-boot/grub dev-python/pillow gnome-base/librsvg dev-libs/libisoburn sys-kernel/linux-firmware
-	get --oneshot --usepkg-exclude=sys-libs/glibc --getbinpkg-exclude=sys-libs/glibc sys-libs/glibc        # with Foxbat's patch
+	# With Foxbat's patch. It needs a real x86-64 processor, so GitHub builds it: see .github/workflows/packages.yml. Put what comes out in glibc/.
+	rm -rf $R/usr/foxbat/glibc; cp -r $X/glibc $R/usr/foxbat/; in_ "PKGDIR=/usr/foxbat/glibc emaint binhost --fix; PKGDIR=/usr/foxbat/glibc emerge --color=n --oneshot --nodeps --usepkgonly --getbinpkg=n sys-libs/glibc"; rm -rf $R/usr/foxbat/glibc
 	get dev-lang/rust-bin gui-wm/sommelier app-containers/waydroid x11-terms/poopterm
 }
 
