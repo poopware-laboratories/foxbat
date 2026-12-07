@@ -1,5 +1,7 @@
 # Sourced by image.sh and mac.sh, on GitHub, as root. Unpacks a Foxbat ISO ($old) into $R, and puts what's in this repository into it.
 # in_ COMMAND...    run something inside it
+# Mount things where Ubuntu's services don't see them. They'd hold on to them, so that a picture of a disk keeps changing after it's unmounted.
+[ -n "${FOXBAT_ALONE:-}" ] || FOXBAT_ALONE=1 exec unshare --mount --propagation private bash "$0" "$@"
 W=${WORK:-/mnt/foxbat} R=$W/root
 version=$(sed -n 's/^VERSION = "\([^"]*\)".*/\1/p' "$here/brand/build.py" | head -n 1)
 echo "== unpacking"
