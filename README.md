@@ -151,7 +151,7 @@ The ISO is made from a running Foxbat, which `scripts/run-foxbat.sh` starts:
 
 ### Publishing an update
 
-Change `VERSION` in `brand/build.py`, commit, then push a tag of the same number, such as `v26.12.1`. Foxbat computers offer it in Hangar. This needs the repository to be public.
+Change `VERSION` in `brand/build.py`, commit, then push a tag of the same number, such as `v26.12.1`. Foxbat computers offer it in Hangar.
 
 ## Docs
 

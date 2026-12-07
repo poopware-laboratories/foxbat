@@ -9,7 +9,7 @@
 - [x] Maintenance: updates, kernels, check-up, compiler settings
 - [ ] Try it on the M4 MacBook Air
 - [ ] Choose a licence
-- [ ] Make the GitHub repository public, so computers can update from it
+- [x] Make the GitHub repository public, so computers can update from it
 - [ ] Try the x86-64 ISO on a real PC, and get graphics chips working there
 - [ ] GPU graphics (UTM); everything is drawn by the processor today
 - [x] Shelf icons for running Linux and Android apps
