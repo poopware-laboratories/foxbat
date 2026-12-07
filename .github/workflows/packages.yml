@@ -1,0 +1,31 @@
+name: Packages
+# Packages that Gentoo doesn't have ready-made, or that Foxbat changes. Built on a computer of the same kind, because emulating one is slow.
+on:
+  workflow_dispatch:
+    inputs:
+      packages:
+        description: Which packages
+        default: "=sys-libs/glibc-2.43-r4"
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - {arch: amd64, runner: ubuntu-24.04}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        env:
+          PACKAGES: ${{ inputs.packages }}
+        run: |
+          mkdir -p out
+          docker run --rm --privileged -e PACKAGES -v "$PWD:/foxbat:ro" -v "$PWD/out:/out" gentoo/stage3:${{ matrix.arch }}-openrc bash /foxbat/.github/packages.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-${{ matrix.arch }}
+          path: out
+          if-no-files-found: error
