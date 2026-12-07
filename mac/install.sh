@@ -29,5 +29,7 @@ Foxbat on a Mac is experimental.
 
 T
 	fi
+	# "curl | sh" has this script where the keyboard should be.
+	[ -t 0 ] || exec </dev/tty
 	exec caffeinate -dis "$dir/Foxbat Installer.app/Contents/Resources/launch.sh" --tui --no-auto-update "$@"
 fi
