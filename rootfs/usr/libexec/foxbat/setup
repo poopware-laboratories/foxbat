@@ -50,6 +50,8 @@ done
 # Gentoo's iptables asks for its user and process IDs, which ChromiumOS's filter kills it for.
 /usr/libexec/foxbat/allow-syscalls /usr/share/policy/iptables-seccomp.bpf.policy getpid getppid getuid geteuid getgid getegid gettid
 /usr/libexec/foxbat/fix-dbus
+# Nothing erases a Foxbat computer.
+ln -sfn ../libexec/foxbat/no-powerwash /usr/bin/clobber-state
 # No app store for those who chose to build from source.
 if [ "$(cat /etc/foxbat/apps 2>/dev/null)" = source ]; then rm -f /usr/share/applications/foxbat-hangar.desktop; fi
 initctl reload-configuration || true        # not while an image is being put together

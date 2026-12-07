@@ -180,6 +180,11 @@ def foxbat():
         if os.path.lexists(f"{DST}/usr/bin/{n}"):
             os.remove(f"{DST}/usr/bin/{n}")
         os.symlink("foxbat-shell", f"{DST}/usr/bin/{n}")
+    # Nothing erases a Foxbat computer. If ChromiumOS gets another program for that, look at what it does before shipping it.
+    if not os.path.isfile(f"{DST}/usr/bin/clobber-state"):
+        sys.exit("This ChromiumOS's program for erasing computers isn't where it was, so Foxbat can't replace it.")
+    os.remove(f"{DST}/usr/bin/clobber-state")
+    os.symlink("../libexec/foxbat/no-powerwash", f"{DST}/usr/bin/clobber-state")
     c = "usr/share/chromeos-assets/crosh_builtin/"
     edit(c + "js/terminal_main.js.gz", lambda s: s.replace("if (tracker.launchInfo.home) {", "if (tracker.launchInfo.home || tracker.launchInfo.vsh) {\n    delete tracker.launchInfo.home; delete tracker.launchInfo.vsh; tracker.launchInfo.crosh = {};\n  }\n  if (tracker.launchInfo.home) {", 1), "launchInfo.crosh = {}")
     edit(c + "js/terminal.js.gz", lambda s: s.replace("chrome.terminalPrivate.openTerminalProcess('crosh', [], pidInit)", "chrome.terminalPrivate.openVmshellProcess(['--startup_id=' + this.id_, '--vm_name=foxbat'], pidInit)"), "--vm_name=foxbat")
