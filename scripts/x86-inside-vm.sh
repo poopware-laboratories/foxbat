@@ -23,6 +23,8 @@ hold() {
 		mount --bind $R/usr/foxbat/var/$d $R/var/$d
 	done
 	rm -f $R/etc/resolv.conf; cp -L /etc/resolv.conf $R/etc/resolv.conf
+	# QEMU may not know about extended attributes, and then Python mustn't try them.
+	for d in $R/usr/lib/python3.*/site-packages; do echo "import os; [delattr(os, n) for n in ('listxattr', 'getxattr', 'setxattr', 'removexattr') if hasattr(os, n)]" > $d/zz-emulated.pth; done
 	# Register QEMU for x86-64 programs. It's found inside the new system.
 	mountpoint -q /proc/sys/fs/binfmt_misc || mount -t binfmt_misc binfmt_misc /proc/sys/fs/binfmt_misc
 	[ -e /proc/sys/fs/binfmt_misc/qx86 ] || printf '%s' ':qx86:M::\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x3e\x00:\xff\xff\xff\xff\xff\xfe\xfe\xfc\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff\xff:/qemu-arm/qemu-x86_64:OC' > /proc/sys/fs/binfmt_misc/register
@@ -130,7 +132,7 @@ finish() {
 	echo "Programs that don't find their libraries:"
 	in_ 'for f in /usr/bin/* /opt/google/chrome/chrome; do [ -f "$f" ] && [ ! -L "$f" ] || continue; m=$(LD_LIBRARY_PATH=/usr/lib64/chromeos ldd "$f" 2>&1 | grep "not found"); [ -z "$m" ] || echo "$f: $m"; done' | head -n 30
 	letgo
-	rm -f $R/do.sh
+	rm -f $R/do.sh $R/usr/lib/python3.*/site-packages/zz-emulated.pth
 	du -xsh $R
 }
 

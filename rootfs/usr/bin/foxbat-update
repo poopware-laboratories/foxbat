@@ -11,7 +11,7 @@ Poopterm is built from its newest release. ChromiumOS is put together as a packa
 installed while the computer restarts, because the desktop can't be replaced while it's running.
 If an update doesn't fit or doesn't build, what you have stays. If the desktop doesn't come up after a ChromiumOS
 update, starting the computer once more puts the old one back."""
-import fcntl, glob, json, os, platform, re, shutil, subprocess, sys, tarfile, tempfile, time, urllib.parse, urllib.request
+import fcntl, glob, json, os, platform, re, shutil, subprocess, sys, tarfile, tempfile, time, urllib.error, urllib.parse, urllib.request
 
 REPO = "/var/db/repos/foxbat"
 STATE = "/usr/foxbat/update"
@@ -418,7 +418,7 @@ def check(as_json):
             if g:
                 groups.append(g)
         except (Problem, OSError, subprocess.TimeoutExpired) as e:
-            problems.append({"id": name, "problem": str(e)})
+            problems.append({"id": name, "problem": "Check the internet connection." if isinstance(e, urllib.error.URLError) and not isinstance(e, urllib.error.HTTPError) else str(e)})
     if as_json:
         return say(json.dumps({"groups": groups, "problems": problems}))
     for g in groups:

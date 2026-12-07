@@ -4,7 +4,7 @@ Also Maintenance, an app for looking after the computer.
 
 Web pages in their own windows, served from this computer. Runs as root, to install things. The
 address has a secret that only Foxbat's accounts can read; web sites can't find or use it."""
-import glob, gzip, json, os, re, secrets, shutil, subprocess, sys, threading, time
+import glob, gzip, json, os, re, secrets, shutil, socket, subprocess, sys, threading, time
 import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlsplit
@@ -658,9 +658,19 @@ def make_secret():
         return f.read().strip()
 
 
+def ready():
+    """Right after the computer starts, Portage's folders and the internet take a moment."""
+    try:
+        return os.path.ismount("/var/db/repos") and bool(socket.getaddrinfo("flathub.org", 443))
+    except OSError:
+        return False
+
+
 def keep_looking():
     """Look for apps and updates once a day, and more often until it has worked: there may be no internet at first."""
     wait = 30
+    while not ready():
+        time.sleep(5)
     while True:
         new = not os.path.exists(APPSTREAM) or not updates()
         if new or time.time() - updates().get("at", 0) > 86400:

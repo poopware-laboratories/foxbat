@@ -3,7 +3,8 @@
 if [ -e /usr/foxbat/waydroid/images/system.img ]; then exec /usr/bin/waydroid show-full-ui; fi
 if [ "${1:-}" != download ]; then exec foot -W 84x22 -a foxbat-android -T "Android" "$0" download; fi
 done_() { echo; read -r -p "Press Enter to close this window. "; exit; }
-echo "Android isn't on this computer yet. It's about 1 GB to download, from the Waydroid project."
+echo "Android isn't on this computer yet."
+echo "It's about 1 GB to download, from the Waydroid project."
 echo
 read -r -p "Download it? Your password is needed. [y/N] " yes
 [[ $yes == [yY]* ]] || exit 0

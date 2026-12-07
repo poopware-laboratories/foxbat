@@ -31,12 +31,16 @@ ChromeOS is the easiest desktop to live with, until you want to change something
 
 <table>
 <tr>
-<td width="50%"><img src="docs/images/hangar.png" alt="Hangar, the app store"><br><b>Hangar.</b> Flathub and Gentoo in one place.</td>
+<td width="50%"><img src="docs/images/hangar.png" alt="An app in Hangar, with buttons to install it from Flathub or compile it"><br><b>Hangar.</b> Flathub and Gentoo in one place.</td>
 <td width="50%"><img src="docs/images/terminal.png" alt="Poopterm showing Foxbat's logo and system information"><br><b>Poopterm.</b> Our terminal. Fastfetch says hello.</td>
 </tr>
 <tr>
 <td><img src="docs/images/launcher.png" alt="The launcher, showing Linux and Chromium apps together"><br><b>The launcher.</b> Linux apps, next to everything else.</td>
 <td><img src="docs/images/files.png" alt="The Files app, showing the home folder"><br><b>Files.</b> Your home folder, the same one the terminal sees.</td>
+</tr>
+<tr>
+<td><img src="docs/images/maintenance.png" alt="Maintenance, listing updates and kernels"><br><b>Maintenance.</b> Updates, kernels and check-ups.</td>
+<td><img src="docs/images/installer.png" alt="Foxbat's installer"><br><b>The installer.</b> Four screens, and no internet needed.</td>
 </tr>
 </table>
 
@@ -60,8 +64,6 @@ To start it again later:
 ```bash
 scripts/try-image.sh foxbat.qcow2
 ```
-
-<div align="center"><img src="docs/images/installer.png" width="620" alt="Foxbat's installer"></div>
 
 The ISO works as a disc or copied to a USB stick. It needs a computer that starts with UEFI, with Secure Boot off, and a disk of at least 24 GB.
 
@@ -119,7 +121,7 @@ flowchart TB
 
 ## What doesn't work yet
 
-- Graphics acceleration: the processor draws everything.
+- Graphics acceleration: the processor draws everything. On Macs it's built in, but nobody has tried it on one.
 - "Apps & games" and Screencast are still in the launcher. They need Google, so they do nothing useful.
 - Signing in to Google, Nearby Share and Phone Hub. They depend on Google's private keys and services.
 - Removing an app leaves its icon until you right-click it and choose Uninstall.
