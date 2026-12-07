@@ -34,8 +34,9 @@ echo "== image"
 rel=$(ls "$R/usr/lib/modules"); [ "$(wc -w <<<"$rel")" = 1 ]
 mkdir -p "$R/boot" "$R/mnt/stateful_partition"; cp "$R/usr/share/foxbat/boot/vmlinuz" "$R/boot/vmlinuz-$rel"
 for d in $V; do umount "$R/var/$d"; done
+mkdir -p "$W/state"; mount --bind "$W/state" "$R/mnt/stateful_partition"        # where changes go; it can't be inside what's copied
 cp "$here/scripts/image-inside-vm.sh" "$R/usr/foxbat/"
 in_ bash /usr/foxbat/image-inside-vm.sh "$version" "/boot/vmlinuz-$rel" /
 mv "$R/usr/foxbat/tmp/image/foxbat.iso" "$new"
-umount -l "$R/run" "$R/tmp" "$R/dev" "$R/sys" "$R/proc"
+umount -l "$R/mnt/stateful_partition" "$R/run" "$R/tmp" "$R/dev" "$R/sys" "$R/proc"
 ls -lh "$new"

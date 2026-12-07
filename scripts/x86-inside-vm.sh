@@ -117,7 +117,7 @@ chromiumos() {
 
 finish() {
 	hold; files
-	for p in $OWN; do if [ -e /$p ] || [ -L /$p ]; then rsync -a --exclude 'ssh_host*' --exclude '._*' /$p $R/"$(dirname $p)"/; fi; done
+	for p in $OWN; do if [ -e /$p ] || [ -L /$p ]; then mkdir -p $R/"$(dirname $p)"; rsync -a --exclude 'ssh_host*' --exclude '._*' /$p $R/"$(dirname $p)"/; fi; done
 	ln -sfn dash $R/usr/bin/sh
 	for d in media mnt/stateful_partition usr/local usr/share/oem home/chronos home/root home/user home/.shadow; do mkdir -p $R/$d; done
 	chown --reference=/home/chronos $R/home/chronos
@@ -126,6 +126,8 @@ finish() {
 	in_ python3 -I /usr/libexec/foxbat/fix-libs; in_ ldconfig
 	mkdir -p $R/usr/foxbat/update; in_ bash /usr/libexec/foxbat/setup
 	in_ eselect news read --quiet all >/dev/null 2>&1 || true
+	# Only English, as on ARM: all languages take 200 MB.
+	cp /usr/lib/locale/locale-archive $R/usr/lib/locale/; echo 'en_US.UTF-8 UTF-8' > $R/etc/locale.gen
 	# What programs may do without being root. It's kept in extended attributes.
 	getcap -r /usr/bin /usr/libexec /usr/lib64 2>/dev/null | while read -r p caps; do [ ! -f $R$p ] || setcap "$caps" $R$p; done
 	rsync -a --delete $X/kroot/lib/modules/ $R/usr/lib/modules/
