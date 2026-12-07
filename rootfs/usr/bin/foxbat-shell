@@ -1,0 +1,19 @@
+#!/bin/bash
+# The shell behind Foxbat's Terminal app. Chrome starts it as /usr/bin/crosh.
+# Programs started by Chrome may never gain privileges, which breaks sudo, so connect
+# to a fresh local login instead.
+unset LD_LIBRARY_PATH LIBGL_DRIVERS_PATH
+export HOME=/home/chronos/user USER=chronos LOGNAME=chronos SHELL=/bin/bash TERM="${TERM:-xterm-256color}" LANG="${LANG:-C.UTF-8}"
+cd "$HOME" 2>/dev/null || cd /
+# Ctrl+Alt+T: open Poopterm instead, if it is installed. ChromiumOS's own terminal is hidden then.
+if command -v poopterm >/dev/null && read -r secret < /usr/foxbat/launch-secret || [ -n "$secret" ]; then
+	curl -fs -m 5 -o /dev/null -H 'Sec-Fetch-Dest: document' "http://127.0.0.1:7025/$secret/poopterm/" && {
+		# The window only closes itself if the program in it has printed something.
+		printf ' '; sleep .5; exit 0
+	}
+fi
+if [ -r /run/foxbat/shell-key ]; then
+	ssh -q -t -i /run/foxbat/shell-key -F /dev/null -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 chronos@127.0.0.1
+	[ $? = 255 ] || exit 0
+fi
+exec /bin/bash -l

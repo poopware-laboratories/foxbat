@@ -1,0 +1,39 @@
+#!/bin/bash
+# Puts Foxbat's files into effect after they are installed or updated. Safe to run again.
+set -eu
+chmod 644 /etc/pam.d/sudo /etc/pam.d/sudo-i /etc/ssh/sshd_config.d/foxbat.conf
+chmod 755 /usr/bin/foxbat-shell /usr/bin/foxbat-update /usr/libexec/foxbat/*
+gcc -O2 -Wall -o /usr/libexec/foxbat/pointer /usr/src/foxbat/pointer.c
+gcc -O2 -Wall -Wl,-z,max-page-size=65536 -o /usr/libexec/foxbat/pages-4k /usr/src/foxbat/pages-4k.c
+if ! ls -d /var/db/pkg/chromeos-base/chromiumos-* >/dev/null 2>&1; then     # the ChromiumOS package has these changes already
+# Terminal: Chrome only starts a program called crosh, so make that the Foxbat shell.
+[ -e /usr/bin/crosh.chromiumos ] || mv /usr/bin/crosh /usr/bin/crosh.chromiumos
+ln -sf foxbat-shell /usr/bin/crosh
+cd /usr/share/chromeos-assets/crosh_builtin
+patchjs() { [ -e js/$1.orig.gz ] || cp js/$1.gz js/$1.orig.gz; zcat js/$1.orig.gz | sed "$2" | gzip -9n > /tmp/js.gz; zcat /tmp/js.gz | grep -qF -- "$3"; cat /tmp/js.gz > js/$1.gz; }
+patchjs terminal_main.js 's/if (tracker.launchInfo.home) {/if (tracker.launchInfo.home || tracker.launchInfo.vsh) {\n    delete tracker.launchInfo.home; delete tracker.launchInfo.vsh; tracker.launchInfo.crosh = {};\n  }\n  if (tracker.launchInfo.home) {/' 'launchInfo.crosh = {}'
+# The Terminal app may only start "vsh", normally a virtual machine's shell. Here it is the Foxbat shell.
+patchjs terminal.js "s/chrome.terminalPrivate.openTerminalProcess('crosh', \[\], pidInit)/chrome.terminalPrivate.openVmshellProcess(['--startup_id=' + this.id_, '--vm_name=foxbat'], pidInit)/" '--vm_name=foxbat'
+patchjs terminal_info.js "s/document.title = 'crosh'/document.title = 'Terminal'/" "document.title = 'Terminal'"
+ln -sf foxbat-shell /usr/bin/vsh
+zcat html/crosh.html.gz | sed 's#<title>crosh</title>#<title>Terminal</title>#' | gzip -9n > /tmp/ch.gz; cat /tmp/ch.gz > html/crosh.html.gz
+fi
+python3 /usr/libexec/foxbat/launchd.py generate
+# The test image's default passwords are public.
+sed -i -E 's/^(chronos|root):\$[^:]*:/\1:!:/' /etc/shadow
+grep -qvx localhost /etc/hostname 2>/dev/null || echo foxbat > /etc/hostname
+# ChromiumOS services that only report to Google, or need hardware Foxbat does
+# not have. ureadahead-corruption-check has to go with ureadahead: it blocks
+# boot-complete, and every service after it, until ureadahead has run.
+for job in crash-sender crash-sender-login cros-camera cros_healthd fwupd metrics_daemon metrics_library \
+    modemloggerd modemmanager mtpd report-initstate-to-ec rgbkbd secagentd update-engine ureadahead \
+    ureadahead-corruption-check visl; do
+  echo manual > /etc/init/$job.override
+done
+# Gentoo's iptables asks for its user and process IDs, which ChromiumOS's filter kills it for.
+/usr/libexec/foxbat/allow-syscalls /usr/share/policy/iptables-seccomp.bpf.policy 172 173 174 175 176 177 178
+/usr/libexec/foxbat/fix-dbus
+# No app store for those who chose to build from source.
+if [ "$(cat /etc/foxbat/apps 2>/dev/null)" = source ]; then rm -f /usr/share/applications/foxbat-hangar.desktop /etc/init/foxbat-hangar.conf; fi
+initctl reload-configuration
+if pid=$(pgrep -of '/usr/sbin/sshd -D') && /usr/sbin/sshd -t; then kill -HUP "$pid"; fi

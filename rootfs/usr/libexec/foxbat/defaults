@@ -1,0 +1,111 @@
+#!/usr/bin/python3
+"""Foxbat's settings for Chrome. Run before the desktop starts.
+
+New accounts get /etc/skel/Preferences. Settings for the whole computer go in
+"Local State"."""
+import base64, hashlib, json, os, re, shutil, subprocess, sys
+
+sys.path.insert(0, "/usr/libexec/foxbat")
+import launchd
+
+WEB_STORE, EXPLORE, TERMINAL_APP = 5, 8, 10          # Chrome's numbers for apps that can be hidden
+CHROMIUM = "mgndgikekgjfcpckkfioiadnlibdjbkf"
+FILES = "fkiggjmkendpmbegkagpmagjepfkpmeb"
+SETTINGS = "odknhmnlageboeamepcngndbggdpaobj"
+TERMINAL = "fhicihalidkgcimdmhpohldehjmcabcf"
+
+
+def pins():
+    apps = [(CHROMIUM, "Chromium"), (FILES, "Files")]
+    if "poopterm" in launchd.desktop_files():
+        apps.append((launchd.app_id("poopterm"), "Poopterm"))
+    else:
+        apps.append((TERMINAL, "Terminal"))
+    apps.append((SETTINGS, "Settings"))
+    # Positions are strings that sort in order.
+    return {i: {"name": name, "parent_id": "", "pin_position": "d" + "hlptx"[n], "position": "b" + "hlptx"[n],
+                "type": 1, "promise_package_id": ""} for n, (i, name) in enumerate(apps)}
+
+
+def preferences():
+    search = {"short_name": "DuckDuckGo", "keyword": "duckduckgo.com", "prepopulate_id": 92, "id": "6",
+              "url": "https://duckduckgo.com/?q={searchTerms}",
+              "suggestions_url": "https://duckduckgo.com/ac/?q={searchTerms}&type=list",
+              "favicon_url": "https://duckduckgo.com/favicon.ico", "input_encodings": ["UTF-8"],
+              "safe_for_autoreplace": True, "is_active": 1, "synced_guid": "485bf7d3-0215-45af-87dc-538868000092",
+              "date_created": "0", "last_modified": "0"}
+    return {
+        "default_search_provider_data": {"template_url_data": search, "mirrored_template_url_data": search},
+        "app_list": {"local_state": pins()},
+        "crostini": {"registry": launchd.registry(), "user_allowed_by_policy": False},         # see taskbar
+        "shelf_default_pin_layout_rolls": ["default"],
+        "ash": {"welcome_tour": {"v3": {"prevented": {"first_reason": 5, "first_time": "13441060758945774"}}},
+                "pine": {"should_show_informed_restore_onboarding": False},
+                "launcher": {"app_list_reorder_nudge": {"shown_count": 3}},
+                "wm": {"informed_restore_nudge_shown_count": 3}, "wm_nudge": {"multitask_nudge_count": 3},
+                "capture_mode": {"sunfish_launcher_nudge_shown_count": 3}},
+        # QEMU's pointer looks like a drawing tablet to Chrome; do not announce it.
+        "settings": {"device": {"welcome_experience_notification_seen": ["4642:0001", "4642:0002"]}},
+        # Send less to Google.
+        "url_keyed_anonymized_data_collection": {"enabled": False},
+        "spellcheck": {"use_spelling_service": False},
+        "translate": {"enabled": False},
+        "privacy_sandbox": {"m1": {"topics_enabled": False, "fledge_enabled": False, "ad_measurement_enabled": False}},
+        "enable_do_not_track": True,
+        "auto_hide_behavior": "Never", "auto_hide_behavior_local": "Never",
+    }
+
+
+def replace(path, data, mode):
+    with open(path + ".new", "w") as f:
+        json.dump(data, f)
+    os.chmod(path + ".new", mode)
+    os.replace(path + ".new", path)
+
+
+def local_state(path="/home/chronos/Local State"):
+    try:
+        with open(path) as f:
+            state = json.load(f)
+    except FileNotFoundError:
+        state = {}
+    except ValueError:
+        return                      # Chrome repairs its own file.
+    policy = state.setdefault("policy", {})
+    hide = [WEB_STORE, EXPLORE]
+    if "poopterm" in launchd.desktop_files():
+        hide.append(TERMINAL_APP)   # Poopterm is the terminal.
+    if policy.get("system_features_disable_list") == hide:
+        return
+    policy["system_features_disable_list"] = hide
+    policy["system_features_disable_mode"] = "hidden"
+    replace(path, state, 0o600)
+    shutil.chown(path, "chronos", "chronos")
+
+
+def wallpaper_tls(conf="/etc/chrome_dev.conf"):
+    """Chrome only shows wallpapers from https addresses. Make this computer a key for its own, and have Chrome accept that one key."""
+    key, crt = launchd.TLS + ".key", launchd.TLS + ".crt"
+    run = lambda data, *cmd: subprocess.run(["openssl", *cmd], input=data, check=True, capture_output=True).stdout
+    if not os.path.exists(key) or not os.path.exists(crt):
+        old = os.umask(0o077)
+        run(None, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "7300", "-subj", "/CN=Foxbat wallpapers",
+            "-addext", "subjectAltName=IP:127.0.0.1", "-keyout", key, "-out", crt)
+        os.umask(old)
+        for f in (key, crt):
+            shutil.chown(f, "root", "chronos")
+            os.chmod(f, 0o640)
+    der = run(run(None, "x509", "-in", crt, "-pubkey", "-noout"), "pkey", "-pubin", "-outform", "der")
+    flag = "--ignore-certificate-errors-spki-list=" + base64.b64encode(hashlib.sha256(der).digest()).decode()
+    with open(conf) as f:
+        text = f.read()
+    if flag not in text:
+        text = re.sub(r"(?m)^--ignore-certificate-errors-spki-list=.*\n", "", text).rstrip("\n") + "\n" + flag + "\n"
+        with open(conf, "w") as f:      # in place, to keep its owner and label
+            f.write(text)
+
+
+if __name__ == "__main__":
+    wallpaper_tls()
+    replace("/etc/skel/Preferences", preferences(), 0o644)
+    local_state()

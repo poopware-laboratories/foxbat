@@ -1,0 +1,206 @@
+#!/usr/bin/python3
+"""Installs Foxbat from the install disk onto another disk. Everything on that disk is erased.
+
+  install --list                               show the disks it could go on
+  install --disk /dev/vdb --apps ready         with ready-made packages and the Hangar app store
+  install --disk /dev/vdb --apps source        with packages built on this computer
+
+Prints "PERCENT MESSAGE" lines."""
+import argparse, json, os, re, shutil, subprocess, sys, time
+
+TARGET = "/mnt/target"
+MIB, GIB = 1 << 20, 1 << 30
+SMALLEST = 24 * GIB
+ESP, STATE, ROOT, OEM = 12, 1, 3, 8            # the numbers ChromiumOS expects
+CMDLINE = "rw rootwait noresume init=/sbin/init cros_efi cros_debug noinitrd console=tty1 loglevel=4 enforcing=0"
+ARCH = {"aarch64": ("BOOTAA64.EFI", "console=ttyAMA0,115200 arm64.nopauth"), "x86_64": ("BOOTX64.EFI", "")}[os.uname().machine]
+
+
+class Problem(Exception):
+    pass
+
+
+def run(*cmd, **kw):
+    p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, **kw)
+    if p.returncode:
+        raise Problem(f"{os.path.basename(cmd[0])} failed: {p.stdout.strip()[-400:]}")
+    return p.stdout
+
+
+def say(percent, text):
+    print(int(percent), text, flush=True)
+
+
+def source():
+    """The disk and partition this installer is running from."""
+    dev = os.stat("/").st_dev
+    part = os.path.realpath(f"/sys/dev/block/{os.major(dev)}:{os.minor(dev)}")
+    return "/dev/" + os.path.basename(os.path.dirname(part)), "/dev/" + os.path.basename(part)
+
+
+def disks():
+    out = json.loads(run("lsblk", "-Jbdo", "NAME,PATH,SIZE,MODEL,TYPE,RO,TRAN,RM"))["blockdevices"]
+    mine = source()[0]
+    held = {os.path.realpath(line.split()[0]) for line in open("/proc/mounts") if line.startswith("/dev/")}
+    found = []
+    for d in out:
+        if d["type"] != "disk" or d["ro"] or d["path"] == mine or not d["size"] or re.match(r"(zram|ram|loop|fd|mtd)", d["name"]):
+            continue
+        if any(h == d["path"] or h.startswith(d["path"]) for h in held):
+            continue
+        parts = [p for p in json.loads(run("lsblk", "-Jo", "NAME,TYPE,FSTYPE,LABEL,PARTLABEL", d["path"]))["blockdevices"][0].get("children", [])]
+        what = sorted({p["partlabel"] or p["label"] or p["fstype"] or "data" for p in parts})
+        found.append({"path": d["path"], "size": d["size"], "big": d["size"] >= SMALLEST, "holds": what,
+                      "model": (d["model"] or {"virtio": "Virtual disk", "usb": "USB disk", "nvme": "SSD"}.get(d["tran"] or ("virtio" if d["name"].startswith("vd") else ""), "Disk")).strip()})
+    return found
+
+
+def part(disk, n):
+    return f"{disk}p{n}" if disk[-1].isdigit() else f"{disk}{n}"
+
+
+def partition(disk):
+    size = int(run("blockdev", "--getsize64", disk))
+    if size < SMALLEST:
+        raise Problem(f"This disk is too small. Foxbat needs {SMALLEST // GIB} GB.")
+    root = min(max(size // 2, 14 * GIB), 120 * GIB)      # the rest is for accounts
+    run("wipefs", "-aqf", disk)
+    run("sgdisk", "--zap-all", disk)
+    run("sgdisk", "-a", "2048",
+        "-n", f"{ESP}:0:+512M", "-t", f"{ESP}:ef00", "-c", f"{ESP}:EFI-SYSTEM",
+        "-n", f"{OEM}:0:+16M", "-t", f"{OEM}:8300", "-c", f"{OEM}:OEM",
+        "-n", f"{ROOT}:0:+{root // MIB}M", "-t", f"{ROOT}:8300", "-c", f"{ROOT}:ROOT-A",
+        "-n", f"{STATE}:0:0", "-t", f"{STATE}:8300", "-c", f"{STATE}:STATE", disk)
+    run("partprobe", disk) if shutil.which("partprobe") else run("blockdev", "--rereadpt", disk)
+    run("udevadm", "settle")
+    for n in (ESP, OEM, ROOT, STATE):
+        for _ in range(50):
+            if os.path.exists(part(disk, n)):
+                break
+            time.sleep(.1)
+    return {"esp": part(disk, ESP), "root": part(disk, ROOT), "state": part(disk, STATE), "oem": part(disk, OEM)}
+
+
+def format_parts(p):
+    run("mkfs.vfat", "-F", "32", "-n", "FOXBAT-EFI", p["esp"])
+    run("mkfs.ext4", "-qFL", "FOXBAT", p["root"])
+    # Accounts are encrypted file by file, which the file system has to allow.
+    run("mkfs.ext4", "-qF", "-m", "0", "-O", "encrypt", "-L", "STATE", p["state"])
+    if p.get("oem"):
+        run("mkfs.ext4", "-qFL", "OEM", p["oem"])
+
+
+def copy_system(squashfs, lo, hi):
+    cmd = ["unsquashfs", "-f", "-percentage", "-d", TARGET, squashfs]
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
+    last = -1
+    for line in p.stdout:
+        line = line.strip()
+        if line.isdigit() and int(line) != last:
+            last = int(line)
+            say(lo + (hi - lo) * last / 100, "Copying Foxbat")
+    err = p.stderr.read()
+    if p.wait():
+        raise Problem("Copying failed: " + err.strip()[-400:])
+
+
+def boot_files(p):
+    os.makedirs(f"{TARGET}/boot/efi", exist_ok=True)
+    run("mount", p["esp"], f"{TARGET}/boot/efi")
+    try:
+        esp = f"{TARGET}/boot/efi"
+        os.makedirs(f"{esp}/EFI/BOOT", exist_ok=True)
+        os.makedirs(f"{esp}/foxbat", exist_ok=True)
+        shutil.copyfile("/usr/share/foxbat/boot/" + ARCH[0], f"{esp}/EFI/BOOT/{ARCH[0]}")
+        shutil.copyfile("/usr/share/foxbat/boot/vmlinuz", f"{esp}/foxbat/vmlinuz")
+        uuid = run("blkid", "-s", "PARTUUID", "-o", "value", p["root"]).strip()
+        with open(f"{esp}/foxbat/grub.cfg", "w") as f:
+            f.write(grub(f"root=PARTUUID={uuid} {CMDLINE} {ARCH[1]}"))
+    finally:
+        run("umount", f"{TARGET}/boot/efi")
+
+
+def grub(cmdline):
+    return f"""# Written by Foxbat's installer. Hold Esc while starting to see this menu.
+set timeout_style=hidden
+set timeout=1
+set default=0
+menuentry "Foxbat" {{
+	linux /foxbat/vmlinuz {cmdline}
+}}
+if [ -f /foxbat/vmlinuz.old ]; then
+	menuentry "Foxbat, with the previous kernel" {{
+		linux /foxbat/vmlinuz.old {cmdline}
+	}}
+fi
+"""
+
+
+def choose_apps(apps):
+    """apps: "ready" (Gentoo's ready-made packages and the Hangar store) or "source"."""
+    os.makedirs(f"{TARGET}/etc/foxbat", exist_ok=True)
+    with open(f"{TARGET}/etc/foxbat/apps", "w") as f:
+        f.write(apps + "\n")
+    conf = f"{TARGET}/etc/portage/make.conf"
+    with open(conf) as f:
+        text = f.read()
+    text = re.sub(r'(?m)^# Foxbat installer:.*\n(?:.+\n)*', "", text)
+    text = re.sub(r'(?m)^FEATURES="\$\{FEATURES\} getbinpkg"\n', "", text)
+    text = re.sub(r'(?m)^MAKEOPTS=.*\n', "", text)
+    jobs = max(1, min(os.cpu_count() or 1, os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") // (2 * GIB)))
+    text += f'# Foxbat installer:\nMAKEOPTS="-j{jobs}"\n'
+    if apps == "ready":
+        text += 'FEATURES="${FEATURES} getbinpkg"\n'
+    else:
+        flag = "-mcpu=native" if os.uname().machine == "aarch64" else "-march=native"
+        text += f'COMMON_FLAGS="-O2 -pipe {flag}"\n' + "".join(f'{v}="${{COMMON_FLAGS}}"\n' for v in ("CFLAGS", "CXXFLAGS", "FCFLAGS", "FFLAGS"))
+        for f in ("usr/share/applications/foxbat-hangar.desktop", "etc/init/foxbat-hangar.conf"):
+            if os.path.exists(f"{TARGET}/{f}"):
+                os.remove(f"{TARGET}/{f}")
+    with open(conf, "w") as f:
+        f.write(text)
+
+
+def install(disk, apps, squashfs=None):
+    if disk not in [d["path"] for d in disks()]:
+        raise Problem(f"{disk} can't be used.")
+    squashfs = squashfs or source()[1]
+    os.makedirs(TARGET, exist_ok=True)
+    say(1, "Preparing the disk")
+    p = partition(disk)
+    say(3, "Preparing the disk")
+    format_parts(p)
+    run("mount", p["root"], TARGET)
+    try:
+        copy_system(squashfs, 5, 90)
+        say(91, "Setting up apps")
+        choose_apps(apps)
+        say(93, "Making it start up")
+        boot_files(p)
+        say(95, "Finishing writing to the disk")
+        os.sync()
+    finally:
+        run("umount", TARGET)
+    say(100, "Done")
+
+
+if __name__ == "__main__":
+    a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    a.add_argument("--list", action="store_true")
+    a.add_argument("--disk")
+    a.add_argument("--apps", choices=("ready", "source"), default="ready")
+    a.add_argument("--set-apps", choices=("ready", "source"), help="change the choice on this computer")
+    a.add_argument("--from", dest="squashfs", help="a Foxbat system file, instead of the install disk")
+    o = a.parse_args()
+    if o.set_apps:
+        TARGET = ""
+        choose_apps(o.set_apps)
+    elif o.list:
+        print(json.dumps(disks()))
+    elif o.disk:
+        try:
+            install(o.disk, o.apps, o.squashfs)
+        except (Problem, OSError) as err:
+            sys.exit(str(err))
+    else:
+        a.print_help()

@@ -1,0 +1,8 @@
+#!/bin/bash
+# ChromiumOS's D-Bus has a limit that Gentoo's does not. Gentoo's ignores a whole
+# policy file that mentions it, and the service it belongs to cannot start.
+set -eu
+grep -lE '<limit name="max_messages_per_connection"' /etc/dbus-1/system.d/*.conf 2>/dev/null | while read -r f; do
+  sed -i '/<limit name="max_messages_per_connection"/d' "$f"
+  echo "fixed $f"
+done

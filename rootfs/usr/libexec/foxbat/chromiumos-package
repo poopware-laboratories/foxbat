@@ -1,0 +1,214 @@
+#!/usr/bin/python3
+"""Turns a ChromiumOS system into the files of Foxbat's ChromiumOS package.
+
+chromiumos-package ROOT IMAGE    ROOT: an unpacked ChromiumOS system.  IMAGE: where Portage collects the package.
+
+Where Gentoo has the same file, Gentoo's is used. Libraries that Gentoo also has go in Chrome's private
+folder. Foxbat's changes to Chrome are made here; if one can't be made, this stops and nothing is installed."""
+import glob, gzip, os, re, shutil, stat, subprocess, sys
+
+SRC, DST = (os.path.abspath(p) for p in sys.argv[1:3])
+HERE = os.path.dirname(os.path.realpath(__file__))
+BRAND = "/usr/share/foxbat/brand"
+PRIVATE = "usr/lib64/chromeos"
+MERGED = [("usr/sbin/", "usr/bin/"), ("sbin/", "usr/bin/"), ("bin/", "usr/bin/"), ("lib64/", "usr/lib64/"), ("lib/", "usr/lib/")]
+SKIP = re.compile(r"""(dev|proc|sys|run|tmp|var|home|mnt|media|boot|root|lost\+found|usr/local|usr/share/chromeos-ssh-config/keys|usr/lib/modules|usr/src)(/|$)
+  |etc/(pam\.d/sudo|pam\.d/sudo-i|passwd|group|shadow|gshadow|hosts|hostname|resolv\.conf|mtab|fstab|os-release|profile|profile\.env|csh\.env|master\.passwd|environment|localtime|ld\.so\.(conf|cache)|portage|env\.d|sudoers|sudoers\.d|bash|skel|init/openssh-server\.conf|ssh)(/|$|\.d/)
+  |usr/(bin/sh|share/(man|info|doc))(/|$)|.*\.override$""", re.X)
+# ChromiumOS's are needed to start up and sign in, whatever Gentoo has.
+WIN = re.compile(r"usr/bin/(init|telinit|reboot|shutdown|poweroff|halt|runlevel)$|etc/(pam\.d/(?!sudo)|nsswitch\.conf$)")
+LEAVE_LIBS = {"libminigbm.so.1.0.0"}
+# Gentoo's basic libraries are used by everything, Chrome included; a second copy of these, above all of the C library, breaks programs.
+CORE = re.compile(r"""(ld-linux.*|lib(acl|anl|archive|asm|attr|blkid|bz2|c|c_malloc_debug|cap|cares|com_err|crypt|crypto|curl|dl|dw|e2p|elf|expat|ext2fs|fdisk|ffi|(form|menu|ncurses|panel|tinfo)t?w?
+  |gcc_s|gcrypt|gdbm|gdbm_compat|gmp|gnutls|gnutls-openssl|gpg-error|history|hogweed|idn2|ip[46]tc|json-c|jsoncpp|kmod|lzma|m|mnl|mount|mvec|nettle|nsl|nss_.*|owcrypt|pam|pam_misc|pamc|pcre2-.*|popt|psl|psx
+  |pthread|readline|resolv|rt|sframe|smartcols|ss|ssl|stdc\+\+|subid|tasn1|thread_db|tirpc|udev|unistring|util|uuid|xml2|xtables|xxhash|z|zstd))\.so(\..*)?""", re.X)
+GOOGLE_ONLY = ("crash-sender crash-sender-login cros-camera cros_healthd fwupd metrics_daemon metrics_library modemloggerd modemmanager mtpd "
+               "report-initstate-to-ec rgbkbd secagentd update-engine ureadahead ureadahead-corruption-check visl").split()
+
+
+def merged(path):
+    for a, b in MERGED:
+        if path.startswith(a):
+            return b + path[len(a):]
+    return path
+
+
+def owned():
+    """Every path that belongs to another package, spelled without the old /bin, /lib and so on."""
+    found = set()
+    for c in glob.glob("/var/db/pkg/*/*/CONTENTS"):
+        if "/chromeos-base/chromiumos-" in c:
+            continue
+        with open(c, errors="replace") as f:
+            for line in f:
+                kind, rest = line.rstrip("\n").split(" ", 1)
+                if kind == "obj":
+                    found.add(merged(rest.rsplit(" ", 2)[0].lstrip("/")))
+                elif kind == "sym":
+                    found.add(merged(rest.split(" -> ")[0].lstrip("/")))
+    return found
+
+
+def put(src, dst):
+    if os.path.lexists(dst):
+        return False
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    st = os.lstat(src)
+    if stat.S_ISLNK(st.st_mode):
+        os.symlink(os.readlink(src), dst)
+    elif stat.S_ISREG(st.st_mode):
+        shutil.copyfile(src, dst)
+        try:
+            caps = os.getxattr(src, "security.capability")
+        except OSError:
+            caps = None
+    else:
+        return False
+    os.chown(dst, st.st_uid, st.st_gid, follow_symlinks=False)
+    if stat.S_ISREG(st.st_mode):
+        os.chmod(dst, stat.S_IMODE(st.st_mode))
+        os.utime(dst, ns=(st.st_atime_ns, st.st_mtime_ns))
+        if caps:
+            os.setxattr(dst, "security.capability", caps)
+    return True
+
+
+def copy():
+    theirs = owned()
+    libs = {os.path.basename(p) for p in theirs if p.startswith("usr/lib64/") and ".so" in p}
+    files, links = [], []
+    for top, dirs, names in os.walk(SRC):
+        rel = os.path.relpath(top, SRC)
+        rel = "" if rel == "." else rel + "/"
+        dirs[:] = [d for d in dirs if not (SKIP.match(rel + d) or SKIP.match(merged(rel + d)))]
+        for n in names + [d for d in dirs if os.path.islink(os.path.join(top, d))]:
+            path = rel + n
+            if rel == "" and os.path.islink(os.path.join(top, n)):
+                continue
+            if not (SKIP.match(path) or SKIP.match(merged(path))):
+                (links if os.path.islink(os.path.join(top, n)) else files).append(path)
+    count = 0
+    # Files first, so that links such as /usr/bin/x -> /bin/x don't take their places.
+    for path in files + links:
+        src, to = os.path.join(SRC, path), merged(path)
+        if os.path.isdir("/" + to) and not (os.path.islink("/" + to) and os.path.islink(src)):
+            continue        # the developers' links to /usr/local; here those are folders
+        if os.path.islink(src) and merged(os.path.normpath(os.path.join("/", os.path.dirname(path), os.readlink(src))).lstrip("/")) == to:
+            continue
+        name = os.path.basename(to)
+        soname = re.match(r"(.+\.so(\.\d+)?)", name)
+        if CORE.fullmatch(name) and os.path.dirname(to) == "usr/lib64" and (to in theirs or soname and soname[1] in libs):
+            continue        # the same one, that is; an older version that Gentoo doesn't have is still needed
+        if to in theirs and not WIN.match(to):
+            if re.fullmatch(r"usr/lib64/[^/]+\.so(\.[\d.]+)?", to):
+                count += put(os.path.realpath(src) if os.path.islink(src) and not os.path.exists(src) else src, f"{DST}/{PRIVATE}/{name}")
+            elif re.fullmatch(r"usr/lib64/dri/[^/]+\.so", to):
+                count += put(src, f"{DST}/{PRIVATE}/dri/{name}")
+            continue
+        # A library whose short name Gentoo has too would win or lose by version number; keep it apart.
+        m = re.fullmatch(r"usr/lib64/([^/]+\.so\.\d+)\.[\d.]+", to)
+        if m and m[1] in libs and name not in LEAVE_LIBS:
+            to = f"{PRIVATE}/{name}"
+        count += put(src, os.path.join(DST, to))
+    for top, dirs, _ in os.walk(DST):
+        for d in dirs:
+            p = os.path.join(top, d)
+            rel = os.path.relpath(p, DST)
+            for old in (rel, *(a + rel[len(b):] for a, b in MERGED if rel.startswith(b))):
+                if os.path.isdir(os.path.join(SRC, old)) and not os.path.islink(os.path.join(SRC, old)):
+                    st = os.stat(os.path.join(SRC, old))
+                    os.chown(p, st.st_uid, st.st_gid)
+                    os.chmod(p, stat.S_IMODE(st.st_mode))
+                    break
+    print(count, "files")
+    return count
+
+
+def check():
+    """Will the programs that the desktop can't do without find their libraries?"""
+    have = {}
+    for p in owned():
+        if p.startswith("usr/lib64/") and ".so" in p:
+            have.setdefault(os.path.basename(p), "/" + p)
+    for d in (f"{DST}/usr/lib64", f"{DST}/{PRIVATE}"):
+        have.update({n: f"{d}/{n}" for n in os.listdir(d) if ".so" in n})
+    todo = [f"{DST}/opt/google/chrome/chrome", *(f"{DST}/usr/bin/{n}" for n in ("session_manager", "cryptohomed", "shill", "frecon", "cras", "powerd"))]
+    seen = set()
+    while todo:
+        f = todo.pop()
+        if f in seen or not os.path.exists(f):
+            continue
+        seen.add(f)
+        for lib in subprocess.run(["scanelf", "-qF", "%n#F", f], capture_output=True, text=True).stdout.strip().split(","):
+            if lib and lib not in have and not os.path.exists(f"{os.path.dirname(f)}/{lib}"):
+                sys.exit(f"{f.removeprefix(DST)} needs {lib}, which isn't there.")
+            todo.append(have.get(lib, ""))
+    libs = f"{DST}/{PRIVATE}"
+    if os.sysconf("SC_PAGE_SIZE") > 4096:       # Apple computers. Chrome is run with 4 KB pages there; the sound server can't be.
+        files = [f"{DST}/usr/bin/cras", f"{DST}/usr/bin/cras_test_client", *glob.glob(f"{DST}/usr/lib64/libcras.so*"), *glob.glob(f"{DST}/usr/lib64/alsa-lib/*cras*")]
+        subprocess.run([f"{HERE}/any-page-size", *(f for f in files if os.path.isfile(f) and not os.path.islink(f))], check=True)
+    for cmd in (["/bin/bash", "-c", "true"], [f"{HERE}/pages-4k", f"{DST}/opt/google/chrome/chrome", "--version"]):
+        p = subprocess.run(cmd, env={"PATH": "/usr/bin", "HOME": "/tmp", "LD_LIBRARY_PATH": f"{libs}:{DST}/usr/lib64"}, capture_output=True, text=True)
+        if p.returncode:
+            sys.exit(f"{os.path.basename(cmd[0])} doesn't start with this ChromiumOS's libraries: {p.stderr.strip()[-300:]}")
+
+
+def edit(path, change, proof):
+    full = f"{DST}/{path}"
+    st = os.stat(full)
+    with open(full, "rb") as f:
+        raw = f.read()
+    z = path.endswith(".gz")
+    old = gzip.decompress(raw).decode() if z else raw.decode()
+    new = change(old)
+    if proof not in new:
+        sys.exit(f"Foxbat's change to /{path} doesn't fit this ChromiumOS.")
+    new = gzip.compress(new.encode(), 9, mtime=0) if z else new.encode()
+    with open(full, "wb") as f:
+        f.write(new)
+    os.utime(full, ns=(st.st_atime_ns, st.st_mtime_ns))
+
+
+def foxbat():
+    # Terminal: Chrome only starts programs called crosh and vsh.
+    os.rename(f"{DST}/usr/bin/crosh", f"{DST}/usr/bin/crosh.chromiumos")
+    for n in ("crosh", "vsh"):
+        if os.path.lexists(f"{DST}/usr/bin/{n}"):
+            os.remove(f"{DST}/usr/bin/{n}")
+        os.symlink("foxbat-shell", f"{DST}/usr/bin/{n}")
+    c = "usr/share/chromeos-assets/crosh_builtin/"
+    edit(c + "js/terminal_main.js.gz", lambda s: s.replace("if (tracker.launchInfo.home) {", "if (tracker.launchInfo.home || tracker.launchInfo.vsh) {\n    delete tracker.launchInfo.home; delete tracker.launchInfo.vsh; tracker.launchInfo.crosh = {};\n  }\n  if (tracker.launchInfo.home) {", 1), "launchInfo.crosh = {}")
+    edit(c + "js/terminal.js.gz", lambda s: s.replace("chrome.terminalPrivate.openTerminalProcess('crosh', [], pidInit)", "chrome.terminalPrivate.openVmshellProcess(['--startup_id=' + this.id_, '--vm_name=foxbat'], pidInit)"), "--vm_name=foxbat")
+    edit(c + "js/terminal_info.js.gz", lambda s: s.replace("document.title = 'crosh'", "document.title = 'Terminal'"), "document.title = 'Terminal'")
+    edit(c + "html/crosh.html.gz", lambda s: s.replace("<title>crosh</title>", "<title>Terminal</title>"), "<title>Terminal</title>")
+    # Gentoo's dbus-send has no --fixed. Without this there is no compressed memory.
+    edit("etc/init/swap_start.conf", lambda s: s.replace(" --fixed", ""), "dbus-send --print-reply")
+    # A limit that Gentoo's D-Bus doesn't know makes it ignore the whole file.
+    for f in glob.glob(f"{DST}/etc/dbus-1/system.d/*.conf"):
+        with open(f, errors="surrogateescape") as h:
+            s = h.read()
+        if "max_messages_per_connection" in s:
+            with open(f, "w", errors="surrogateescape") as h:
+                h.write(re.sub(r'(?m)^.*<limit name="max_messages_per_connection".*\n', "", s))
+    if os.uname().machine == "aarch64":
+        subprocess.run([f"{HERE}/allow-syscalls", f"{DST}/usr/share/policy/iptables-seccomp.bpf.policy", *map(str, range(172, 179))], check=True)
+    for job in GOOGLE_ONLY:
+        if os.path.exists(f"{DST}/etc/init/{job}.conf"):
+            with open(f"{DST}/etc/init/{job}.override", "w") as f:
+                f.write("manual\n")
+    os.makedirs(f"{DST}/etc/env.d", exist_ok=True)
+    with open(f"{DST}/etc/env.d/99chromiumos", "w") as f:    # these are part of the system, not settings
+        f.write('CONFIG_PROTECT_MASK="/etc/init /etc/dbus-1/system.d /etc/chrome_dev.conf /etc/lsb-release /etc/issue /etc/pam.d /etc/nsswitch.conf"\n')
+
+
+def brand():
+    env = os.environ | {"FOXBAT_STOCK": SRC, "FOXBAT_OUT": DST, "PYTHONDONTWRITEBYTECODE": "1"}
+    for cmd in ([f"{BRAND}/build.py"], [f"{HERE}/launcher-icon"], [f"{HERE}/wallpaper-source", "--strict"]):
+        subprocess.run(["/usr/bin/python3", *cmd], env=env | {"FOXBAT_CHROME": f"{DST}/opt/google/chrome/chrome", "FOXBAT_ICON_STATE": f"{DST}/usr/share/foxbat/launcher-icon.json"}, check=True)
+
+
+if copy() < 5000:
+    sys.exit("This doesn't look like a whole ChromiumOS.")
+foxbat()
+brand()
+check()

@@ -1,0 +1,21 @@
+#!/bin/bash
+# Bridges Linux apps to ChromiumOS's Wayland server, for Wayland and X11 programs.
+export HOME=/home/chronos/user USER=chronos LOGNAME=chronos SHELL=/bin/bash LANG=C.UTF-8 PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+export XDG_RUNTIME_DIR=/run/foxbat
+cd "$HOME" || exit 1
+for i in $(seq 100); do [ -S /run/chrome/wayland-0 ] && break; sleep .1; done
+trap 'kill $(jobs -p) 2>/dev/null; pkill -u "$EUID" -x pulseaudio' EXIT TERM
+rm -f /run/foxbat/bus
+dbus-daemon --session --nofork --nopidfile --address=unix:path=/run/foxbat/bus &
+# Sound for Linux apps: PulseAudio, playing through ChromiumOS's sound server.
+if command -v pulseaudio >/dev/null; then
+	mkdir -p /run/foxbat/pulse
+	pulseaudio -n --daemonize=no --exit-idle-time=-1 --use-pid-file=no --load="module-native-protocol-unix socket=/run/foxbat/pulse/native" \
+		--load="module-alsa-sink device=default sink_name=foxbat" 2>/dev/null & disown    # not worth ending the session for
+fi
+som="sommelier --noop-driver --vm-identifier=foxbat --display=/run/chrome/wayland-0"
+$som --parent --socket=wayland-1 &
+$som -X --x-display=0 --no-exit-with-child --xwayland-path=/usr/bin/Xwayland /bin/true &
+. /etc/profile.d/foxbat.sh
+python3 /usr/libexec/foxbat/launchd.py serve &
+wait -n

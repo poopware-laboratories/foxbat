@@ -1,0 +1,56 @@
+#!/usr/bin/python3
+"""Gives Linux windows the taskbar icon of the launcher app that started them.
+
+Chrome looks a Linux window up in an account's list of Linux apps ("crostini.registry") and
+uses the app id it finds. This points that list at Foxbat's launcher icons. It waits for an
+account's home to be unlocked and changes the list before Chrome reads it.
+
+`taskbar <folder>` changes the settings in that folder and stops.
+"""
+import json, os, select, sys
+sys.path.insert(0, "/usr/libexec/foxbat")
+sys.dont_write_bytecode = True
+import launchd
+
+
+def apply(home):
+    path = home + "/Preferences"
+    try:
+        with open(path) as f:
+            prefs = json.load(f)
+        st = os.stat(path)
+    except (OSError, ValueError):
+        return
+    new = launchd.registry()
+    crostini = prefs.setdefault("crostini", {})
+    if crostini.get("registry") == new and crostini.get("user_allowed_by_policy") is False:
+        return
+    crostini["registry"] = new
+    crostini["user_allowed_by_policy"] = False    # no offer to set up ChromeOS's own Linux
+    with open(path + ".foxbat", "w") as f:
+        os.fchmod(f.fileno(), st.st_mode & 0o777)
+        json.dump(prefs, f, separators=(",", ":"))
+    os.rename(path + ".foxbat", path)
+
+
+def mounted(f):
+    f.seek(0)
+    return {line.split()[4] for line in f if line.split()[4].startswith("/home/chronos/u-")}
+
+
+if sys.argv[1:]:
+    apply(sys.argv[1])
+else:
+    with open("/proc/self/mountinfo") as f:
+        poll = select.poll()
+        poll.register(f, select.POLLERR | select.POLLPRI)    # wakes up when anything is mounted
+        seen = mounted(f)                                    # already signed in: too late
+        while True:
+            poll.poll()
+            now = mounted(f)
+            for home in now - seen:
+                try:
+                    apply(home)
+                except Exception as err:
+                    print(err, flush=True)
+            seen = now

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Hangar
+Comment=Get apps
+Exec=true
+Icon=/usr/share/foxbat/hangar/icon.png
+X-Foxbat-Page=hangar
+Categories=System;PackageManager;

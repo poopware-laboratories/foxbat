@@ -1,0 +1,12 @@
+# Match Gentoo's ready-made packages where possible, so they need no compiling.
+media-libs/gegl cairo lcms pdf svg tiff webp
+media-gfx/gimp alsa jpegxl mng udev webp
+media-gfx/exiv2 jpegxl
+media-video/mpv cdda jpeg lcms pipewire xv
+media-video/ffmpeg alsa cairo jpegxl lcms opengl sdl svg vorbis vulkan webp x264
+app-misc/mc gpm spell
+sys-libs/libcap static-libs
+media-libs/libsdl2 gles2 alsa
+x11-libs/gtk+ introspection
+app-containers/lxc seccomp
+media-sound/pulseaudio-daemon -alsa-plugin

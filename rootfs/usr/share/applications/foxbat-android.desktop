@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Android
+Comment=Run Android apps
+Exec=/usr/bin/waydroid show-full-ui
+TryExec=/usr/bin/waydroid
+Icon=waydroid
+Categories=System;

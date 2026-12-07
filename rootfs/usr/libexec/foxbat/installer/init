@@ -1,0 +1,45 @@
+#!/bin/bash
+# The first program on Foxbat's install disk, in place of the usual startup. The disk is read-only.
+export PATH=/usr/bin:/usr/sbin:/bin:/sbin HOME=/root LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=1
+mount -t proc proc /proc; mount -t sysfs sysfs /sys
+mountpoint -q /dev || mount -t devtmpfs devtmpfs /dev
+mkdir -p /dev/pts /dev/shm
+mount -t devpts devpts /dev/pts; mount -t tmpfs tmpfs /dev/shm
+for d in /run /tmp /var /root /mnt /media; do mount -t tmpfs tmpfs "$d"; done
+mount -t efivarfs efivarfs /sys/firmware/efi/efivars 2>/dev/null
+mkdir -p /run/installer /var/log /var/lib /var/cache/fontconfig /mnt/target; chmod 700 /run/installer
+echo foxbat-installer > /proc/sys/kernel/hostname
+echo 3 > /proc/sys/kernel/printk
+udevd=$(command -v udevd || echo /usr/lib/systemd/systemd-udevd)
+"$udevd" --daemon; udevadm trigger --action=add; udevadm settle --timeout=20
+export XDG_RUNTIME_DIR=/run/installer LIBSEAT_BACKEND=builtin SEATD_VTBOUND=0 GDK_BACKEND=wayland GTK_A11Y=none NO_AT_BRIDGE=1 GSETTINGS_BACKEND=memory
+# ChromiumOS's libgbm is the usual one, for Chrome. Weston needs Mesa's.
+mkdir -p /run/installer/lib; ln -s /usr/lib64/libgbm.so.1.0.0 /run/installer/lib/libgbm.so.1
+cat > /run/installer/weston.ini <<'C'
+[core]
+idle-time=0
+[shell]
+panel-position=none
+background-color=0xff12223c
+locking=false
+startup-animation=none
+[autolaunch]
+path=/usr/libexec/foxbat/installer/ui
+watch=true
+C
+grep -qw foxbat.debug /proc/cmdline && (while :; do setsid -c bash -i </dev/ttyAMA0 >/dev/ttyAMA0 2>&1; sleep 1; done) &
+for try in 1 2 3; do
+	LD_LIBRARY_PATH=/run/installer/lib weston --backend=drm --renderer=pixman --config=/run/installer/weston.ini --log=/run/installer/weston.log > /run/installer/ui.log 2>&1
+	[ -e /run/installer/done ] && break
+	sleep 1
+done
+sync
+if [ -e /run/installer/done ]; then
+	echo b > /proc/sysrq-trigger 2>/dev/null
+	python3 -c 'import ctypes; ctypes.CDLL(None).reboot(0x1234567)'
+fi
+clear
+echo "The installer's screen couldn't start. What went wrong:"
+tail -n 15 /run/installer/weston.log /run/installer/ui.log
+echo; echo "You can install from here too: /usr/libexec/foxbat/installer/install --help"
+while :; do setsid -c bash -i </dev/console >/dev/console 2>&1; sleep 1; done

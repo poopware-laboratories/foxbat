@@ -1,0 +1,381 @@
+diff --git a/src/app/handler.rs b/src/app/handler.rs
+index ccdf870..7e78056 100644
+--- a/src/app/handler.rs
++++ b/src/app/handler.rs
+@@ -14,7 +14,7 @@ impl ApplicationHandler<UserEvent> for App {
+ 			return;
+ 		}
+ 
+-		let attrs = crate::platform::identify(Window::default_attributes()).with_title("💩 poopterm");
++		let attrs = crate::platform::identify(Window::default_attributes()).with_title("Poopterm");
+ 		// Where opacity is drawn per pixel, the window takes alpha from the
+ 		// start, so opacity changes apply at once.
+ 		let attrs = attrs.with_transparent(crate::render::translucency::PER_PIXEL);
+diff --git a/src/app/settings_view.rs b/src/app/settings_view.rs
+index eb15a2a..0af50e3 100644
+--- a/src/app/settings_view.rs
++++ b/src/app/settings_view.rs
+@@ -71,7 +71,8 @@ pub(super) const MIN_SIZE: (usize, usize) = (680, MIN_HEIGHT);
+ pub(super) const ROW_HEIGHT: usize = 40;
+ 
+ /// Themes in the order the Settings picker cycles through them.
+-pub(super) const THEMES: [ThemeKind; 18] = [
++pub(super) const THEMES: [ThemeKind; 19] = [
++	ThemeKind::Foxbat,
+ 	ThemeKind::MacOsDark,
+ 	ThemeKind::MacOsLight,
+ 	ThemeKind::Nord,
+@@ -576,8 +577,8 @@ mod tests {
+ 
+ 	#[test]
+ 	fn theme_picker_includes_nord_and_every_rose_pine_variant() {
+-		assert_eq!(THEMES.len(), 18);
+-		assert_eq!(THEMES[2], ThemeKind::Nord);
++		assert_eq!(THEMES.len(), 19);
++		assert_eq!(THEMES[3], ThemeKind::Nord);
+ 		assert_eq!(THEMES[3], ThemeKind::RosePine);
+ 		assert_eq!(THEMES[4], ThemeKind::RosePineMoon);
+ 		assert_eq!(THEMES[5], ThemeKind::RosePineDawn);
+diff --git a/src/config.rs b/src/config.rs
+index 941d55c..58060ee 100644
+--- a/src/config.rs
++++ b/src/config.rs
+@@ -80,7 +80,7 @@ pub struct Preferences {
+ impl Default for Preferences {
+ 	fn default() -> Self {
+ 		Self {
+-			font_size: FontSize::points(18),
++			font_size: FontSize::points(13),
+ 			scrollback_lines: 5000,
+ 			restore_sessions: true,
+ 			opacity: 100,
+@@ -90,11 +90,11 @@ impl Default for Preferences {
+ 			compact_tabs: false,
+ 			show_new_tab_button: true,
+ 			show_settings_button: true,
+-			show_bottom_bar: true,
++			show_bottom_bar: false,
+ 			padding: 8,
+ 			reduce_motion: false,
+ 			renderer: RendererPreference::Auto,
+-			decorations: DecorationPreference::Auto,
++			decorations: DecorationPreference::Client,
+ 			window_frame: WindowFrame::Normal,
+ 			chrome_style: crate::ui::bevel::Look::Flat,
+ 		}
+diff --git a/src/fonts/mod.rs b/src/fonts/mod.rs
+index 46e6f86..e97dc37 100644
+--- a/src/fonts/mod.rs
++++ b/src/fonts/mod.rs
+@@ -124,6 +124,8 @@ fn font_source(
+ 			)
+ 		})
+ 		.or_else(|| set(font_family).map(FontSource::Family))
++		// The font ChromeOS's Terminal uses.
++		.or_else(|| Some(FontSource::Family("Noto Sans Mono".to_owned())))
+ }
+ 
+ /// The file and collection index of a font source; a family missing from
+diff --git a/src/input/shortcuts.rs b/src/input/shortcuts.rs
+index 2030cd6..2dbeabc 100644
+--- a/src/input/shortcuts.rs
++++ b/src/input/shortcuts.rs
+@@ -304,10 +304,10 @@ impl Shortcuts {
+ 		Self {
+ 			new_tab: get(
+ 				"shortcut_new_tab",
+-				if mac { "super+t" } else { "ctrl+shift+n" },
++				if mac { "super+t" } else { "ctrl+shift+t" },
+ 			),
+ 			command_palette: get("shortcut_command_palette", "ctrl+shift+p"),
+-			cycle_theme: get("shortcut_cycle_theme", "ctrl+shift+t"),
++			cycle_theme: get("shortcut_cycle_theme", "ctrl+shift+y"),
+ 			search: get(
+ 				"shortcut_search",
+ 				if mac { "super+f" } else { "ctrl+shift+f" },
+diff --git a/src/render/header.rs b/src/render/header.rs
+index 766f030..c4b3652 100644
+--- a/src/render/header.rs
++++ b/src/render/header.rs
+@@ -205,6 +205,33 @@ fn joined(p: &mut Scene, (x, y, width, height): Rect, scale: usize, (fill, line)
+ 	p.rect(outer_x, y + patch, outer_w, height - patch, line);
+ 	p.round_rect(x, y, width, height, radius, fill);
+ 	p.rect(x, y + square, width, height - square, fill);
++	feet(p, (x, width, y + height), scale, (fill, line));
++}
++
++/// The curves a Chrome tab spreads its foot with, either side of `x` to
++/// `x + width` and ending at `bottom`.
++fn feet(
++	p: &mut Scene,
++	(x, width, bottom): (usize, usize, usize),
++	scale: usize,
++	(fill, bar): (u32, u32),
++) {
++	let radius = 8 * scale;
++	if x < radius || bottom < radius {
++		return;
++	}
++	for row in 0..radius {
++		let dy = row as f32 + 0.5;
++		let gap = ((radius * radius) as f32 - dy * dy).max(0.0).sqrt();
++		let (whole, part) = (gap as usize, 1.0 - gap.fract());
++		let y = bottom - radius + row;
++		let edge = blend(bar, fill, (part * 255.0) as u32);
++		let solid = radius.saturating_sub(whole + 1);
++		p.rect(x - solid, y, solid, 1, fill);
++		p.rect(x - solid - 1, y, 1, 1, edge);
++		p.rect(x + width, y, solid, 1, fill);
++		p.rect(x + width + solid, y, 1, 1, edge);
++	}
+ }
+ 
+ pub(crate) fn draw_header(p: &mut Scene, fonts: &mut FontSet, header: &Header) {
+@@ -343,13 +370,13 @@ pub(crate) fn draw_button(p: &mut Scene, fonts: &mut FontSet, style: Style, butt
+ 	if lit && colors.look == Look::Bevel {
+ 		bevel_button(p, style, button.rect, (close, button.pressed));
+ 	} else if lit {
++		let side = width.min(height);
++		let (x, y) = (x + (width - side) / 2, y + (height - side) / 2);
+ 		let fill = match (close, button.pressed) {
+-			(true, true) => CLOSE_PRESSED,
+-			(true, false) => CLOSE_HOVER,
+-			(false, true) => pressed_fill(colors),
+-			(false, false) => colors.hover,
++			(_, true) => pressed_fill(colors),
++			(_, false) => blend(colors.bar, colors.fg, 26),
+ 		};
+-		p.round_rect(x, y, width, height, Corner::Control.radius(scale), fill);
++		p.round_rect(x, y, side, side, pill_radius(side), fill);
+ 	}
+ 	let color = match (button.enabled, lit && close) {
+ 		(true, true) => 0xffffff,
+@@ -358,7 +385,7 @@ pub(crate) fn draw_button(p: &mut Scene, fonts: &mut FontSet, style: Style, butt
+ 	};
+ 	let (cx, cy) = (x + width / 2, y + height / 2);
+ 	// Strokes 2 pixels wide at 1x, 3 at 2x.
+-	let stroke = scale + scale.div_ceil(2);
++	let stroke = 2 * scale;
+ 	let bar = |p: &mut Scene, (x, y): (usize, usize), (w, h): (usize, usize)| {
+ 		p.rect(x, y, w, h, color);
+ 	};
+diff --git a/src/theme.rs b/src/theme.rs
+index 350dc6c..98c2169 100644
+--- a/src/theme.rs
++++ b/src/theme.rs
+@@ -56,6 +56,7 @@ const UNSET: Theme = Theme {
+ 
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub(crate) enum ThemeKind {
++	Foxbat,
+ 	MacOsDark,
+ 	MacOsLight,
+ 	Nord,
+@@ -79,6 +80,7 @@ pub(crate) enum ThemeKind {
+ impl ThemeKind {
+ 	pub(crate) fn parse(value: &str) -> Option<Self> {
+ 		match value.trim().trim_matches('"').to_ascii_lowercase().as_str() {
++			"foxbat" | "chromeos" => Some(Self::Foxbat),
+ 			"darkmode" | "macos" | "mac" | "macos-dark" => Some(Self::MacOsDark),
+ 			"light-mode" | "light mode" | "macos-light" | "light" => Some(Self::MacOsLight),
+ 			"nord" => Some(Self::Nord),
+@@ -102,6 +104,7 @@ impl ThemeKind {
+ 	}
+ 	pub(crate) fn name(self) -> &'static str {
+ 		match self {
++			Self::Foxbat => "foxbat",
+ 			Self::MacOsDark => "darkmode",
+ 			Self::MacOsLight => "light-mode",
+ 			Self::Nord => "nord",
+@@ -124,6 +127,7 @@ impl ThemeKind {
+ 	}
+ 	pub(crate) fn next(self) -> Self {
+ 		match self {
++			Self::Foxbat => Self::MacOsDark,
+ 			Self::MacOsDark => Self::MacOsLight,
+ 			Self::MacOsLight => Self::Nord,
+ 			Self::Nord => Self::RosePine,
+@@ -140,8 +144,8 @@ impl ThemeKind {
+ 			Self::Alucard => Self::GruvboxDark,
+ 			Self::GruvboxDark => Self::GruvboxLight,
+ 			Self::GruvboxLight => Self::Poop,
+-			Self::Poop => Self::MacOsDark,
+-			Self::Custom => Self::MacOsDark,
++			Self::Poop => Self::Foxbat,
++			Self::Custom => Self::Foxbat,
+ 		}
+ 	}
+ }
+@@ -149,6 +153,21 @@ impl ThemeKind {
+ impl Theme {
+ 	pub(crate) fn from_kind(kind: ThemeKind) -> Self {
+ 		match kind {
++			// The colors of ChromeOS's own Terminal and dark windows.
++			ThemeKind::Foxbat => Self {
++				kind,
++				fg: 0xE8EAED,
++				bg: 0x202124,
++				border: 0x3C4043,
++				palette: [
++					0x3C4043, 0xF28B82, 0x81C995, 0xFDD663, 0x8AB4F8, 0xC58AF9, 0x78D9EC, 0xBDC1C6,
++				],
++				bright: Some([
++					0x80868B, 0xF6AEA9, 0xA8DAB5, 0xFDE293, 0xAECBFA, 0xD7AEFB, 0xA1E4F2, 0xFFFFFF,
++				]),
++				cursor: Some(0x669DF6),
++				selection: Some((0x202124, 0x8AB4F8)),
++			},
+ 			ThemeKind::MacOsDark => Self {
+ 				kind,
+ 				fg: 0xE6E6E6,
+diff --git a/src/theme_credits.rs b/src/theme_credits.rs
+index d8efb13..015346c 100644
+--- a/src/theme_credits.rs
++++ b/src/theme_credits.rs
+@@ -38,7 +38,12 @@ impl ThemeKind {
+ 			Self::GruvboxDark | Self::GruvboxLight => {
+ 				("Pavel Pertsev", "github.com/morhetz/gruvbox", "MIT")
+ 			}
+-			Self::MacOsDark | Self::MacOsLight | Self::AmoledBlack | Self::Poop | Self::Custom => {
++			Self::Foxbat
++			| Self::MacOsDark
++			| Self::MacOsLight
++			| Self::AmoledBlack
++			| Self::Poop
++			| Self::Custom => {
+ 				return POOPTERM;
+ 			}
+ 		};
+diff --git a/src/theme_follow.rs b/src/theme_follow.rs
+index 49a5ebb..aa0f9ca 100644
+--- a/src/theme_follow.rs
++++ b/src/theme_follow.rs
+@@ -1,6 +1,6 @@
+ //! Which theme to show: `POOPTERM_THEME`, else `theme_light` or
+ //! `theme_dark` for the desktop's appearance when one is set for it, else
+-//! `theme`, else Poop's own.
++//! `theme`, else Foxbat.
+ use crate::theme::ThemeKind;
+ 
+ /// Whether the desktop asks for light or dark windows.
+@@ -32,7 +32,7 @@ pub(crate) fn chosen(choices: Choices, appearance: Option<Appearance>) -> ThemeK
+ 		.into_iter()
+ 		.flatten()
+ 		.find_map(ThemeKind::parse)
+-		.unwrap_or(ThemeKind::Poop)
++		.unwrap_or(ThemeKind::Foxbat)
+ }
+ 
+ /// The appearance winit reports for a window.
+diff --git a/src/ui/chrome_colors.rs b/src/ui/chrome_colors.rs
+index ae86be7..c281436 100644
+--- a/src/ui/chrome_colors.rs
++++ b/src/ui/chrome_colors.rs
+@@ -3,7 +3,7 @@
+ //! per-theme code.
+ use crate::{
+ 	render::blend::blend,
+-	theme::Theme,
++	theme::{Theme, ThemeKind},
+ 	ui::contrast::{TEXT, luminance, readable},
+ };
+ 
+@@ -33,6 +33,9 @@ pub(crate) struct ChromeColors {
+ 	pub look: crate::ui::bevel::Look,
+ }
+ 
++/// A dark ChromeOS window's frame, lighter than what is in it.
++const FRAME: u32 = 0x35363A;
++
+ /// `share` percent as a [`blend`] weight out of 255, rounded to the nearest.
+ pub(crate) fn percent(share: u32) -> u32 {
+ 	(share.min(100) * 255 + 50) / 100
+@@ -46,6 +49,9 @@ pub(crate) fn is_dark(theme: &Theme) -> bool {
+ /// The line between the chrome and the terminal, and between panes; cheap
+ /// enough to work out every frame.
+ pub(crate) fn hairline(theme: &Theme) -> u32 {
++	if theme.kind == ThemeKind::Foxbat {
++		return FRAME;
++	}
+ 	let share = if is_dark(theme) { 12 } else { 13 };
+ 	blend(theme.bg, theme.fg, percent(share))
+ }
+@@ -60,6 +66,7 @@ pub(crate) fn chrome_colors(theme: &Theme) -> ChromeColors {
+ 	} else {
+ 		(toward(bg, fg, 5), toward(bg, 0xffffff, 75))
+ 	};
++	let chrome = if theme.kind == ThemeKind::Foxbat { FRAME } else { chrome };
+ 	let hover = toward(chrome, fg, 8);
+ 	let faded = toward(fg, bg, if dark { 38 } else { 40 });
+ 	let backgrounds = [chrome, hover, bg, surface];
+diff --git a/src/ui/decorations.rs b/src/ui/decorations.rs
+index 06199e4..84f0f83 100644
+--- a/src/ui/decorations.rs
++++ b/src/ui/decorations.rs
+@@ -18,7 +18,8 @@ impl DecorationPreference {
+ 		match value.as_deref() {
+ 			Some("client") => Self::Client,
+ 			Some("server") => Self::Server,
+-			_ => Self::Auto,
++			Some("auto") => Self::Auto,
++			_ => Self::Client,
+ 		}
+ 	}
+ }
+diff --git a/src/ui/metrics.rs b/src/ui/metrics.rs
+index b676c0f..e6d1f9e 100644
+--- a/src/ui/metrics.rs
++++ b/src/ui/metrics.rs
+@@ -21,10 +21,10 @@ impl Corner {
+ 	pub(crate) fn radius(self, scale: usize) -> usize {
+ 		let logical = match self {
+ 			Self::Chip => 5,
+-			Self::Control => 6,
++			Self::Control => 8,
+ 			Self::Button => 7,
+-			Self::Tab => 8,
+-			Self::Popover => 10,
++			Self::Tab => 10,
++			Self::Popover => 12,
+ 		};
+ 		logical * scale
+ 	}
+diff --git a/src/ui/tabs.rs b/src/ui/tabs.rs
+index 0cdda6a..2cb32ec 100644
+--- a/src/ui/tabs.rs
++++ b/src/ui/tabs.rs
+@@ -201,7 +201,7 @@ pub(crate) fn tab_layout_with_compaction(
+ 		)
+ 	};
+ 	let first_visible = scroll.min(count.saturating_sub(visible_count));
+-	TabLayout {
++	let mut layout = TabLayout {
+ 		start,
+ 		width: tab_width,
+ 		compact_width,
+@@ -218,7 +218,12 @@ pub(crate) fn tab_layout_with_compaction(
+ 		settings_x,
+ 		settings_w,
+ 		scale,
++	};
++	if arrow_w == 0 && count > 0 {
++		let end = layout.tab_x(count - 1) + layout.tab_width(count - 1);
++		layout.plus_x = layout.plus_x.min(end + 8 * scale);
+ 	}
++	layout
+ }
+ 
+ /// Tab width, compact width and visible slots for tabs in `room` pixels.
+diff --git a/src/ui/ui_font.rs b/src/ui/ui_font.rs
+index 71ae869..54d3782 100644
+--- a/src/ui/ui_font.rs
++++ b/src/ui/ui_font.rs
+@@ -3,7 +3,7 @@
+ 
+ /// UI families tried on Linux and BSD, most preferred first.
+ pub(crate) const LINUX_FAMILIES: [&str; 8] = [
+-	"Inter",
++	"Google Sans",
+ 	"Adwaita Sans",
+ 	"Cantarell",
+ 	"Noto Sans",

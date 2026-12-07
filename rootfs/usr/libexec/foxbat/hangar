@@ -1,0 +1,506 @@
+#!/usr/bin/python3
+"""Hangar, Foxbat's app store: Flatpak apps from Flathub and Gentoo's ready-made packages.
+
+A web page in its own window, served from this computer. Runs as root, to install things. The
+address has a secret that only Foxbat's accounts can read; web sites can't find or use it."""
+import glob, gzip, json, os, re, secrets, shutil, subprocess, sys, threading, time
+import xml.etree.ElementTree as ET
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, quote, urlsplit
+
+sys.path.insert(0, "/usr/libexec/foxbat")
+import launchd
+
+PORT = 7027
+SECRET = "/usr/foxbat/hangar-secret"
+PAGES = "/usr/share/foxbat/hangar"
+CACHE = "/var/cache/foxbat-hangar"
+TREE = "/var/db/repos/gentoo/metadata/md5-cache"
+KEYWORD = {"aarch64": "arm64", "x86_64": "amd64"}.get(os.uname().machine, os.uname().machine)
+ARCH = os.uname().machine
+APPSTREAM = f"/var/lib/flatpak/appstream/flathub/{ARCH}/active"
+FLATHUB = "https://dl.flathub.org/repo/flathub.flatpakrepo"
+ENV = {"PATH": "/usr/bin:/usr/sbin:/bin:/sbin", "HOME": "/root", "LANG": "C.UTF-8", "TERM": "dumb", "NO_COLOR": "1"}
+FLATPAK_ID = re.compile(r"[A-Za-z_][\w-]*(\.[\w-]+)+")
+ATOM = re.compile(r"[a-z0-9][\w+.-]*/[A-Za-z0-9][\w+-]*")
+
+# Shown first when they exist for this computer's processor.
+FEATURED = ["org.mozilla.firefox", "org.libreoffice.LibreOffice", "org.kde.krita", "net.supertuxkart.SuperTuxKart", "org.videolan.VLC", "org.inkscape.Inkscape",
+            "org.luanti.luanti", "com.visualstudio.code", "org.audacityteam.Audacity", "com.obsproject.Studio", "org.telegram.desktop", "org.kde.kdenlive",
+            "org.blender.Blender", "org.gimp.GIMP", "org.prismlauncher.PrismLauncher", "org.godotengine.Godot", "org.mozilla.Thunderbird", "com.github.johnfactotum.Foliate",
+            "org.kde.kate", "org.libretro.RetroArch", "net.ankiweb.Anki", "org.shotcut.Shotcut", "org.freecad.FreeCAD", "org.musescore.MuseScore", "com.transmissionbt.Transmission",
+            "org.kicad.KiCad", "net.sourceforge.ExtremeTuxRacer", "org.gnome.Calculator", "org.kde.kcolorchooser", "org.keepassxc.KeePassXC"]
+CATEGORIES = {"Game": "Games", "AudioVideo": "Music & video", "Graphics": "Art & photos", "Office": "Work", "Education": "Learning", "Development": "Developer tools",
+              "Network": "Internet", "Utility": "Tools", "Science": "Science", "System": "System"}
+
+
+def out(*cmd, timeout=120):
+    p = subprocess.run(cmd, env=ENV, capture_output=True, text=True, timeout=timeout)
+    return p.stdout if p.returncode == 0 else ""
+
+
+def text_of(el, tag):
+    """The English text of a child element."""
+    for c in el.findall(tag):
+        if not c.get("{http://www.w3.org/XML/1998/namespace}lang"):
+            return re.sub(r"\s+", " ", "".join(c.itertext())).strip()
+    return ""
+
+
+def description(el):
+    d = next((c for c in el.findall("description") if not c.get("{http://www.w3.org/XML/1998/namespace}lang")), None)
+    parts = []
+    for c in d if d is not None else []:
+        if c.get("{http://www.w3.org/XML/1998/namespace}lang"):
+            continue
+        items = [c] if c.tag == "p" else [i for i in c if not i.get("{http://www.w3.org/XML/1998/namespace}lang")]
+        for i in items:
+            t = re.sub(r"\s+", " ", "".join(i.itertext())).strip()
+            if t:
+                parts.append({"text": t, "item": c.tag != "p"})
+    return parts
+
+
+def screenshots(el):
+    found = []
+    for s in el.findall("screenshots/screenshot"):
+        imgs = [i for i in s.findall("image") if (i.text or "").startswith("https://")]
+        small = [i for i in imgs if i.get("type") == "thumbnail" and 500 <= int(i.get("width") or 0) <= 1300]
+        pick = max(small, key=lambda i: int(i.get("width"))) if small else (imgs[0] if imgs else None)
+        if pick is not None:
+            found.append(pick.text.strip())
+    return found[:6]
+
+
+class Catalog:
+    def __init__(self):
+        self.lock, self.flatpaks, self.packages, self.read = threading.Lock(), {}, {}, {}
+
+    def fresh(self, name, path):
+        try:
+            stamp = os.stat(path).st_mtime_ns, os.stat(path).st_ino
+        except OSError:
+            return False
+        if self.read.get(name) == stamp:
+            return False
+        self.read[name] = stamp
+        return True
+
+    def load(self):
+        with self.lock:
+            xml = APPSTREAM + "/appstream.xml"
+            if self.fresh("flatpak", os.path.realpath(xml)):
+                self.flatpaks = dict(self.read_flatpaks(xml))
+            index = max(glob.glob("/var/cache/edb/binhost/**/Packages", recursive=True), key=os.path.getmtime, default="")
+            changed = [self.fresh("tree", TREE + "/../timestamp.chk"), bool(index) and self.fresh("gentoo", index)]
+            if any(changed):
+                self.packages = self.read_packages(index)
+        return self
+
+    def read_flatpaks(self, xml):
+        for _, el in ET.iterparse(xml):
+            if el.tag != "component":
+                continue
+            bundle = el.findtext("bundle") or ""
+            if el.get("type") in ("desktop-application", "desktop") and bundle.startswith("app/"):
+                i = bundle.split("/")[1]
+                icon = next((p.text for p in el.findall("icon") if p.get("type") == "cached" and p.get("width") == "128"), None) \
+                    or next((p.text for p in el.findall("icon") if p.get("type") == "cached"), None)
+                dev = el.find("developer")
+                custom = {v.get("key"): v.text for v in el.findall("custom/value") + el.findall("metadata/value")}
+                rel = el.find("releases/release")
+                yield i, {"id": i, "kind": "flatpak", "name": text_of(el, "name") or i, "summary": text_of(el, "summary"), "icon": icon,
+                          "by": (text_of(dev, "name") if dev is not None else "") or text_of(el, "developer_name"),
+                          "categories": [c.text for c in el.findall("categories/category")], "license": el.findtext("project_license") or "",
+                          "version": rel.get("version") if rel is not None else "", "about": description(el), "pictures": screenshots(el),
+                          "home": next((u.text for u in el.findall("url") if u.get("type") == "homepage"), ""),
+                          "checked": custom.get("flathub::verification::verified") == "true",
+                          "words": " ".join(k.text or "" for k in el.findall("keywords/keyword") if not k.get("{http://www.w3.org/XML/1998/namespace}lang"))}
+            el.clear()
+
+    def read_packages(self, index):
+        """Every Gentoo package that is ready for this kind of computer. Those in the index don't need building."""
+        ready = {}
+        if index:
+            with open(index, errors="replace") as f:
+                for b in f.read().split("\n\n")[1:]:
+                    e = dict(line.split(": ", 1) for line in b.splitlines() if ": " in line)
+                    if "CPV" in e:
+                        ready[re.sub(r"(\d[^/]*?)-\d+$", r"\1", e["CPV"])] = int(e.get("SIZE") or 0)
+        found, best = {}, {}
+        for d in os.scandir(TREE):
+            if not d.is_dir() or d.name.startswith(("acct-", "virtual")):
+                continue
+            for e in os.scandir(d.path):
+                m = re.match(r"(.+?)-(\d[^-]*(?:-r\d+)?)$", e.name)
+                if not m:
+                    continue
+                with open(e.path, errors="replace") as f:
+                    v = dict(line.rstrip("\n").split("=", 1) for line in f if line.startswith(("DESCRIPTION=", "KEYWORDS=", "LICENSE=")))
+                if KEYWORD not in v.get("KEYWORDS", "").split():
+                    continue
+                i, rank = f"{d.name}/{m[1]}", [int(n) for n in re.findall(r"\d+", m[2])]
+                if rank < best.get(i, []):
+                    continue
+                best[i] = rank
+                size = ready.get(f"{d.name}/{e.name}")
+                found[i] = {"id": i, "kind": "gentoo", "name": m[1], "summary": v.get("DESCRIPTION", ""), "icon": None, "by": d.name, "version": m[2],
+                            "size": size or 0, "ready": size is not None, "license": v.get("LICENSE", "")}
+        return found
+
+    def get(self, i):
+        self.load()
+        return self.flatpaks.get(i) or self.packages.get(i)
+
+    def search(self, q):
+        self.load()
+        words = q.lower().split()
+        scored = []
+        for a in [*self.flatpaks.values(), *self.packages.values()]:
+            name, rest = a["name"].lower(), f"{a['id']} {a['summary']} {a.get('words', '')}".lower()
+            if not all(w in name or w in rest for w in words):
+                continue
+            whole = " ".join(words)
+            score = (100 if name == whole else 60 if name.startswith(whole) else 40 if whole in name else 0) + sum(10 for w in words if w in name)
+            score += 15 if a["kind"] == "flatpak" else (-25 if re.match(r"(dev-|sys-libs|media-libs|x11-libs|gui-libs|app-eselect|kde-frameworks|sec-policy|net-libs)", a["id"]) else 0)
+            score -= 12 if a.get("ready") is False else 0
+            scored.append((-score, len(name), a))
+        return [a for *_, a in sorted(scored, key=lambda s: s[:2])[:80]]
+
+
+catalog = Catalog()
+
+
+class Installed:
+    """What is on this computer. Looked up again after every job."""
+    def __init__(self):
+        self.at, self.value = 0, {}
+
+    def __call__(self):
+        if time.time() - self.at > 30:
+            v = {}
+            for line in out("flatpak", "list", "--system", "--app", "--columns=application,version").splitlines():
+                i, _, ver = line.partition("\t")
+                v[i] = ver.strip()
+            for p in glob.glob("/var/db/pkg/*/*"):
+                m = re.match(r"(.+?)-(\d[^/]*)$", os.path.relpath(p, "/var/db/pkg"))
+                if m:
+                    v[m[1]] = m[2]
+            self.value, self.at = v, time.time()
+        return self.value
+
+
+installed = Installed()
+
+
+def world():
+    try:
+        with open("/var/lib/portage/world") as f:
+            return {line.split(":")[0].strip() for line in f if "/" in line}
+    except OSError:
+        return set()
+
+
+class Jobs:
+    """Installs and removals, one at a time."""
+    def __init__(self):
+        self.list, self.wake, self.next = [], threading.Condition(), 1
+        threading.Thread(target=self.work, daemon=True).start()
+
+    def add(self, what, i, name):
+        with self.wake:
+            for j in self.list:
+                if j["app"] == i and j["state"] in ("waiting", "working"):
+                    return j
+            j = {"id": self.next, "what": what, "app": i, "name": name, "state": "waiting", "percent": 0, "note": "Waiting", "log": []}
+            self.next += 1
+            self.list = self.list[-30:] + [j]
+            self.wake.notify()
+            return j
+
+    def work(self):
+        while True:
+            with self.wake:
+                j = next((j for j in self.list if j["state"] == "waiting"), None)
+                if not j:
+                    self.wake.wait()
+                    continue
+                j["state"] = "working"
+            try:
+                COMMANDS[j["what"]](j)
+                j.update(state="done", percent=100, note="Done")
+            except Failed as err:
+                j.update(state="failed", note=str(err))
+            except Exception as err:
+                j.update(state="failed", note=f"Something went wrong: {err}")
+            installed.at = 0
+            subprocess.run(["/usr/bin/python3", "/usr/libexec/foxbat/launchd.py", "generate"], env=ENV, capture_output=True)
+
+
+class Failed(Exception):
+    pass
+
+
+def follow(j, cmd, read):
+    p = subprocess.Popen(cmd, env=ENV, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", bufsize=1)
+    for line in p.stdout:
+        line = line.rstrip()
+        if line:
+            j["log"] = j["log"][-200:] + [line]
+            read(line)
+    if p.wait():
+        why = [x for x in j["log"] if re.search(r"error|fail|unable|no space|masked|conflict", x, re.I)]
+        raise Failed((why or j["log"] or ["It stopped without saying why."])[-1].strip(" *!")[:300])
+
+
+def flathub():
+    if "flathub" not in out("flatpak", "remotes", "--system", "--columns=name").split():
+        p = subprocess.run(["flatpak", "remote-add", "--system", "--if-not-exists", "flathub", FLATHUB], env=ENV, capture_output=True, text=True)
+        if p.returncode:
+            raise Failed("Couldn't reach Flathub. Check the internet connection.")
+
+
+def flatpak_steps(j):
+    def read(line):
+        m = re.match(r"(Installing|Updating|Uninstalling) (\S+)", line)
+        if m:
+            main = j["app"] in m[2]
+            j.update(note=f"{m[1]} {'the app' if main else 'what it needs'}", percent=min(90, j["percent"] + (90 - j["percent"]) // 3 + 1))
+    return read
+
+
+def emerge_steps(j):
+    def read(line):
+        m = re.match(r">>> (Emerging|Installing|Unmerging)(?: binary)? \((\d+) of (\d+)\) (\S+?)(?:::|$)", line)
+        if m:
+            j.update(percent=int(5 + 90 * (int(m[2]) - (m[1] == "Emerging") * .6) / int(m[3])), note=f"{m[2]} of {m[3]}: {m[4].split('/')[-1]}")
+    return read
+
+
+def is_flatpak(i):
+    return "/" not in i
+
+
+def install(j):
+    if is_flatpak(j["app"]):
+        flathub()
+        follow(j, ["flatpak", "install", "--system", "-y", "--noninteractive", "flathub", j["app"]], flatpak_steps(j))
+    else:
+        j["note"] = "Working out what it needs"
+        follow(j, ["emerge", "--getbinpkg", "--noreplace", "--ask=n", "--color=n", "--nospinner", "--autounmask=n", j["app"]], emerge_steps(j))
+
+
+def remove(j):
+    j["note"] = "Removing"
+    if is_flatpak(j["app"]):
+        follow(j, ["flatpak", "uninstall", "--system", "-y", "--noninteractive", j["app"]], flatpak_steps(j))
+        out("flatpak", "uninstall", "--system", "-y", "--noninteractive", "--unused", timeout=600)
+    else:
+        if j["app"] not in world():
+            raise Failed("Other apps or Foxbat itself need this, so it can't be removed here.")
+        follow(j, ["emerge", "--deselect", "--ask=n", "--color=n", j["app"]], lambda line: None)
+        follow(j, ["emerge", "--depclean", "--ask=n", "--color=n", "--nospinner", j["app"]], emerge_steps(j))
+
+
+def update(j):
+    if j["app"] == "flatpak":
+        follow(j, ["flatpak", "update", "--system", "-y", "--noninteractive"], flatpak_steps(j))
+    else:
+        follow(j, ["/usr/bin/foxbat-update", "apply", j["app"]], emerge_steps(j))
+    try:
+        with open(CACHE + "/updates.json") as f:
+            found = json.load(f)
+    except (OSError, ValueError):
+        return
+    if j["app"] == "flatpak":
+        found["flatpak"] = []
+    else:
+        found["groups"] = [g for g in found.get("groups", []) if g["id"] != j["app"]]
+        if j["app"] == "chromiumos" and os.path.exists("/usr/foxbat/update/pending.json"):
+            found["groups"].append({"id": "restart", "name": "ChromiumOS", "about": "Restart to finish updating", "count": 1})
+    with open(CACHE + "/updates.json.new", "w") as f:
+        json.dump(found, f)
+    os.replace(CACHE + "/updates.json.new", CACHE + "/updates.json")
+
+
+def look(j):
+    """Fetch new lists of apps and updates."""
+    j["note"] = "Looking for apps"
+    flathub()
+    out("flatpak", "update", "--system", "--appstream", "--noninteractive", timeout=900)
+    j.update(percent=40, note="Looking for updates")
+    with open(CACHE + "/updates.json.new", "w") as f:
+        found = json.loads(out("/usr/bin/foxbat-update", "check", "--json", timeout=3600) or "{}")
+        found["flatpak"] = [dict(zip(("id", "version"), x.split("\t"))) for x in
+                            out("flatpak", "remote-ls", "--system", "--updates", "--app", "--columns=application,version", timeout=600).splitlines()]
+        found["at"] = int(time.time())
+        json.dump(found, f)
+    os.replace(CACHE + "/updates.json.new", CACHE + "/updates.json")
+    catalog.load()
+
+
+COMMANDS = {"install": install, "remove": remove, "update": update, "look": look}
+jobs = Jobs()
+
+
+def card(a, have):
+    return {k: a.get(k) for k in ("id", "kind", "name", "summary", "by", "checked", "version", "ready")} | {"icon": bool(a.get("icon")), "installed": a["id"] in have}
+
+
+def home():
+    c, have = catalog.load(), installed()
+    top = [c.flatpaks[i] for i in FEATURED if i in c.flatpaks]
+    rows = [{"title": "Popular apps", "apps": [card(a, have) for a in top[:12]]}]
+    for k in ("Game", "Graphics", "AudioVideo", "Office", "Development"):
+        apps = [a for a in top if k in a["categories"]] + sorted((a for a in c.flatpaks.values() if k in a["categories"] and a["checked"] and a["id"] not in FEATURED), key=lambda a: -len(a["pictures"]))
+        rows.append({"title": CATEGORIES[k], "category": k, "apps": [card(a, have) for a in apps[:9]]})
+    return {"hero": [card(a, have) | {"picture": a["pictures"][0]} for a in top if a["pictures"]][:5], "rows": rows, "categories": CATEGORIES,
+            "counts": {"flatpak": len(c.flatpaks), "gentoo": len(c.packages)}}
+
+
+def category(k):
+    c, have = catalog.load(), installed()
+    apps = [a for a in c.flatpaks.values() if k in a["categories"]]
+    apps.sort(key=lambda a: (a["id"] not in FEATURED, not a["checked"], a["name"].lower()))
+    return {"title": CATEGORIES.get(k, k), "apps": [card(a, have) for a in apps[:240]]}
+
+
+def mine():
+    have, c, picked = installed(), catalog.load(), world()
+    apps = [c.get(i) or {"id": i, "kind": "flatpak" if is_flatpak(i) else "gentoo", "name": i.split("/")[-1], "summary": "", "by": i.split("/")[0], "version": v}
+            for i, v in have.items() if is_flatpak(i) or i in picked]
+    return {"apps": sorted((card(a, have) for a in apps), key=lambda a: (a["kind"] != "flatpak", a["name"].lower()))}
+
+
+def opener(i):
+    """The address that starts an installed app, as its launcher icon does."""
+    names = [i]
+    if not is_flatpak(i):
+        names = []
+        for c in glob.glob(f"/var/db/pkg/{glob.escape(i)}-[0-9]*/CONTENTS"):
+            with open(c, errors="replace") as f:
+                names += re.findall(r"^obj /usr/share/applications/(\S+)\.desktop ", f.read(), re.M)
+    apps = launchd.desktop_files()
+    return next((launchd.app_url(n) for n in names if n in apps and n != "foxbat-hangar"), None)
+
+
+def details(i):
+    a = catalog.get(i)
+    if not a:
+        return None
+    have = installed()
+    return card(a, have) | {k: a.get(k) for k in ("about", "pictures", "license", "home", "size")} | {"have": have.get(i), "open": opener(i) if i in have else None, "removable": is_flatpak(i) or i in world()}
+
+
+def plan(i):
+    """What installing a Gentoo package would do."""
+    p = subprocess.run(["emerge", "-p", "--getbinpkg", "--ask=n", "--color=n", "--nospinner", "--autounmask=n", i], env=ENV, capture_output=True, text=True, timeout=180)
+    lines = re.findall(r"^\[(binary|ebuild)\s[^\]]*\]\s+(\S+?)(?:::| )", p.stdout, re.M)
+    if p.returncode or not lines:
+        why = [x.strip(" !*-") for x in (p.stdout + p.stderr).splitlines() if re.search(r"masked|conflict|USE changes|required|no ebuilds", x)]
+        return {"ok": False, "why": why[0] if why else "Portage can't install this."}
+    return {"ok": True, "ready": [c for k, c in lines if k == "binary"], "build": [c for k, c in lines if k == "ebuild"]}
+
+
+def updates():
+    try:
+        with open(CACHE + "/updates.json") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *a):
+        pass
+
+    def send(self, body, kind="application/json", code=200, cache="no-store"):
+        if not isinstance(body, bytes):
+            body = json.dumps(body).encode()
+        self.send_response(code)
+        for k, v in (("Content-Type", kind), ("Content-Length", str(len(body))), ("Cache-Control", cache), ("Referrer-Policy", "no-referrer"), ("X-Content-Type-Options", "nosniff"),
+                     ("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https:; connect-src 'self'; font-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")):
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def route(self):
+        """The path below the secret, or None for anybody who doesn't know it."""
+        u = urlsplit(self.path)
+        parts = u.path.strip("/").split("/", 1)
+        if self.headers.get("Host") != f"127.0.0.1:{PORT}" or not secrets.compare_digest(parts[0].encode(), SECRET_VALUE.encode()):
+            self.close_connection = True
+            self.send({"error": "not found"}, code=404)
+            return None, None
+        return (parts[1] if len(parts) > 1 else ""), {k: v[0] for k, v in parse_qs(u.query).items()}
+
+    def do_GET(self):
+        path, q = self.route()
+        if path is None:
+            return
+        if path in ("", "app.js", "style.css"):
+            name, kind = {"": ("index.html", "text/html; charset=utf-8"), "app.js": ("app.js", "text/javascript"), "style.css": ("style.css", "text/css")}[path]
+            with open(f"{PAGES}/{name}", "rb") as f:
+                return self.send(f.read(), kind)
+        if path == "icon":
+            a = catalog.flatpaks.get(q.get("id", ""))
+            for s in ("128x128", "64x64"):
+                f = f"{APPSTREAM}/icons/{s}/{os.path.basename(a['icon'])}" if a and a["icon"] else ""
+                if f and os.path.exists(f):
+                    with open(f, "rb") as img:
+                        return self.send(img.read(), "image/png", cache="max-age=86400")
+            return self.send({}, code=404)
+        answers = {"api/home": home, "api/mine": mine, "api/updates": updates, "api/search": lambda: {"apps": [card(a, installed()) for a in catalog.search(q.get("q", "")[:100])]},
+                   "api/category": lambda: category(q.get("id", "")), "api/app": lambda: details(q.get("id", "")),
+                   "api/plan": lambda: plan(q["id"]) if catalog.get(q.get("id", "")) and ATOM.fullmatch(q["id"]) else None,
+                   "api/jobs": lambda: {"jobs": [{k: v for k, v in j.items() if k != "log"} for j in jobs.list]},
+                   "api/log": lambda: {"log": next((j["log"] for j in jobs.list if str(j["id"]) == q.get("id")), [])}}
+        a = answers[path]() if path in answers else None
+        self.send(a if a is not None else {"error": "not found"}, code=200 if a is not None else 404)
+
+    def do_POST(self):
+        path, _ = self.route()
+        if path is None:
+            return
+        size = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(min(size, 10000))
+        if self.headers.get("Origin") != f"http://127.0.0.1:{PORT}" or self.headers.get("Content-Type") != "application/json":
+            return self.send({"error": "not allowed"}, code=403)
+        try:
+            want = json.loads(body)
+            what, i = want["what"], want.get("id", "")
+        except (ValueError, KeyError, TypeError):
+            return self.send({"error": "bad request"}, code=400)
+        ok = isinstance(i, str) and {
+            "look": i == "",
+            "update": i in ("flatpak", "foxbat", "gentoo", "poopterm", "chromiumos"),
+            "install": bool((FLATPAK_ID.fullmatch(i) or ATOM.fullmatch(i)) and catalog.get(i)),
+            "remove": bool((FLATPAK_ID.fullmatch(i) or ATOM.fullmatch(i)) and i in installed()),
+        }.get(what, False)
+        if not ok:
+            return self.send({"error": "not allowed"}, code=400)
+        a = catalog.get(i)
+        j = jobs.add(what, i or what, a["name"] if a else {"look": "Updates", "flatpak": "Flatpak apps", "gentoo": "Gentoo packages", "foxbat": "Foxbat", "poopterm": "Poopterm", "chromiumos": "ChromiumOS"}.get(i or what, i))
+        self.send({"job": j["id"]})
+
+
+def make_secret():
+    if not os.path.exists(SECRET):
+        fd = os.open(SECRET, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o640)
+        os.write(fd, secrets.token_urlsafe(24).encode())
+        os.close(fd)
+    shutil.chown(SECRET, "root", "chronos")
+    with open(SECRET) as f:
+        return f.read().strip()
+
+
+if __name__ == "__main__":
+    SECRET_VALUE = make_secret()
+    if sys.argv[1:] != ["secret"]:
+        os.makedirs(CACHE, exist_ok=True)
+        threading.Thread(target=catalog.load, daemon=True).start()
+        if not os.path.exists(APPSTREAM) or not updates():
+            jobs.add("look", "look", "Updates")
+        ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()

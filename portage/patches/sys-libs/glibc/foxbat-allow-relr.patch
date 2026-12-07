@@ -1,0 +1,16 @@
+Foxbat: load ChromiumOS binaries, which use DT_RELR without depending on
+GLIBC_ABI_DT_RELR. ChromiumOS's own glibc allows this too. The tag only
+exists to give a clear error on glibc older than 2.36.
+
+--- a/elf/dl-version.c
++++ b/elf/dl-version.c
+@@ -370,7 +370,8 @@
+   /* When there is a DT_VERNEED entry with libc.so on DT_NEEDED, issue
+      an error if there is a DT_RELR entry without GLIBC_ABI_DT_RELR
+      dependency.  */
+-  if (dyn != NULL
++  if (0 /* Foxbat: allow ChromiumOS binaries */
++      && dyn != NULL
+       && map->l_info[DT_NEEDED] != NULL
+       && map->l_info[DT_RELR] != NULL
+       && __glibc_unlikely (!map->l_dt_relr_ref))

@@ -1,0 +1,2 @@
+# Apple computers use 16 KB memory pages, and Chrome needs 4 KB ones. Elsewhere this changes nothing.
+env CHROME_COMMAND_FLAG="--chrome-command=/usr/libexec/foxbat/pages-4k /opt/google/chrome/chrome"

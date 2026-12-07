@@ -1,0 +1,49 @@
+#!/usr/bin/python3
+"""Make Portage's libraries win over ChromiumOS's.
+
+When both have a library and ChromiumOS's is newer, ldconfig points programs at
+ChromiumOS's, which is often a cut-down build made for Chrome. Move those to
+Chrome's private folder. Run after every package is installed."""
+import glob, os, re, shutil, subprocess
+
+LIB, KEEP = "/usr/lib64", "/usr/lib64/chromeos"
+# The system draws its boot screen with this one, so it stays where it is.
+LEAVE = {"libminigbm.so.1.0.0"}
+
+
+def owned():
+    paths = set()
+    for contents in glob.glob("/var/db/pkg/*/*/CONTENTS"):
+        if "/chromeos-base/chromiumos-" in contents:
+            continue
+        with open(contents, errors="replace") as f:
+            for line in f:
+                kind, rest = line.rstrip("\n").split(" ", 1)
+                if kind == "obj":
+                    paths.add(os.path.basename(rest.rsplit(" ", 2)[0]) if "/lib64/" in rest else "")
+                elif kind == "sym" and "/lib64/" in rest:
+                    paths.add(os.path.basename(rest.split(" -> ")[0]))
+    return paths
+
+
+def main():
+    ours, moved = owned(), []
+    for link in os.listdir(LIB):
+        path = f"{LIB}/{link}"
+        if not (re.search(r"\.so\.\d", link) and os.path.islink(path) and link in ours):
+            continue
+        real = os.path.realpath(path)
+        name = os.path.basename(real)
+        if os.path.dirname(real) != LIB or name in ours or name in LEAVE or not os.path.isfile(real):
+            continue
+        os.makedirs(KEEP, exist_ok=True)
+        if not os.path.exists(f"{KEEP}/{link}"):
+            shutil.copy2(real, f"{KEEP}/{link}")
+        os.rename(real, f"{KEEP}/{name}")
+        moved.append(name)
+    if moved:
+        subprocess.run(["ldconfig"])
+        print("Foxbat: moved to Chrome's own folder:", *moved)
+
+
+main()

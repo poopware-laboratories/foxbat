@@ -1,0 +1,21 @@
+#!/usr/bin/python3
+"""Point Chrome's wallpaper picker at Foxbat's own wallpapers (see launchd.py) instead of Google's.
+
+The addresses are inside Chrome's program file; the new ones are padded to the same length.
+Chrome must not be running."""
+import mmap, os, sys
+
+OLD, NEW = b"https://clients3.google.com/cast/chromecast/home/wallpaper/", b"http://127.0.0.1:7025/wallpaper/"
+with open(os.environ.get("FOXBAT_CHROME", "/opt/google/chrome/chrome"), "r+b") as f, mmap.mmap(f.fileno(), 0) as m:
+    for page in (b"collections?rt=b", b"collection-images?rt=b", b"image?rt=b"):
+        old = OLD + page
+        new = NEW + page + b"&"
+        new += b"_" * (len(old) - len(new))
+        at = m.find(old)
+        if at >= 0:
+            m[at:at + len(old)] = new
+        elif m.find(new) < 0:
+            print("This Chrome's wallpaper address is not where Foxbat knows to look.")
+            if "--strict" in sys.argv:
+                sys.exit(1)
+    m.flush()

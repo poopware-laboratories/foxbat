@@ -1,0 +1,8 @@
+# Loads drivers for hardware. Used instead of Gentoo's file of the same name, whose first rule is too new for ChromiumOS's udevd.
+ACTION!="add", GOTO="drivers_end"
+
+ENV{MODALIAS}=="?*", RUN{builtin}+="kmod load $env{MODALIAS}"
+SUBSYSTEM=="memstick", RUN{builtin}+="kmod load ms_block mspro_block"
+KERNEL=="mtd*ro", ENV{MTD_FTL}=="smartmedia", RUN{builtin}+="kmod load sm_ftl"
+
+LABEL="drivers_end"

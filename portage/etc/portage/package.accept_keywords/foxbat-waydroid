@@ -1,0 +1,5 @@
+app-containers/waydroid ~arm64
+dev-libs/gbinder ~arm64
+dev-libs/libglibutil ~arm64
+dev-python/gbinder ~arm64
+app-containers/lxc ~arm64

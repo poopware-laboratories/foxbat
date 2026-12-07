@@ -1,0 +1,62 @@
+#!/usr/bin/python3
+"""Draw a Foxbat instead of Google's G on Chrome's launcher button.
+
+Chrome carries the G as drawing commands inside its program file. This replaces
+them, in place, with the outline of a MiG-25. Chrome must not be running.
+"launcher-icon svg" prints the outline instead."""
+import json, math, mmap, os, struct, sys
+
+CHROME = os.environ.get("FOXBAT_CHROME", "/opt/google/chrome/chrome")
+STATE = os.environ.get("FOXBAT_ICON_STATE", "/usr/foxbat/launcher-icon.json")
+MOVE, LINE, CLOSE, NEW, CANVAS = 7, 11, 27, 0, 28     # Chrome's command numbers
+G = struct.pack("<iffi6f", MOVE, 10, 16.52, 18, -0.9, 0, -1.75, -0.17, -2.55, -0.5)
+# Right half of the aircraft from above, nose up; a little chunkier than life, to read small.
+HALF = [(0, 6), (7, 26), (12, 60), (14, 84), (23, 88), (23, 104), (98, 150), (98, 168), (23, 172), (22, 194),
+        (60, 220), (60, 236), (18, 228), (0, 222)]
+
+
+def outline():
+    pts = HALF + [(-x, y) for x, y in HALF[-2:0:-1]]
+    a, scale = math.radians(45), 16.4 / 232
+    out = []
+    for x, y in pts:
+        x, y = x * scale, (y - 126) * scale
+        out.append((10 + x * math.cos(a) - y * math.sin(a), 10 + x * math.sin(a) + y * math.cos(a)))
+    return out
+
+
+def drawing(words):
+    pts = outline()
+    data = struct.pack("<if", CANVAS, 20) + struct.pack("<iff", MOVE, *pts[0])
+    data += b"".join(struct.pack("<iff", LINE, *p) for p in pts[1:]) + struct.pack("<i", CLOSE)
+    assert len(data) <= words * 4, "too many points"
+    return data + struct.pack("<i", NEW) * (words - len(data) // 4)
+
+
+def main():
+    with open(CHROME, "r+b") as f, mmap.mmap(f.fileno(), 0) as m:
+        at = m.find(G)
+        if at >= 0:
+            start = at - 8                                  # CANVAS_DIMENSIONS, 20
+            end = m.find(struct.pack("<iif", CLOSE, NEW, 0)[:8], at) + 8
+            assert m[start:at] == struct.pack("<if", CANVAS, 20) and 100 < (end - start) // 4 < 250
+            words = (end - start) // 4
+            os.makedirs(os.path.dirname(STATE), exist_ok=True)
+            with open(STATE, "w") as s:
+                json.dump({"start": start, "words": words, "size": os.path.getsize(CHROME)}, s)
+        elif os.path.exists(STATE):
+            with open(STATE) as s:
+                d = json.load(s)
+            start, words = d["start"], d["words"]
+            assert d["size"] == os.path.getsize(CHROME) and m[start:start + 8] == struct.pack("<if", CANVAS, 20)
+        else:
+            sys.exit("This Chrome has no G icon where Foxbat knows to look.")
+        m[start:start + words * 4] = drawing(words)
+        m.flush()
+        print("launcher icon:", words, "values at", hex(start))
+
+
+if sys.argv[1:] == ["svg"]:
+    print('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><path d="M%sZ"/></svg>' % "L".join("%.2f %.2f" % p for p in outline()))
+else:
+    main()

@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Hangar</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark">
+<link rel="stylesheet" href="style.css"></head>
+<body>
+<nav aria-label="Hangar">
+  <div class="brand"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M4 40V22C4 11 13 5 24 5s20 6 20 17v18h-8V24c0-6-5-9-12-9s-12 3-12 9v16z"/><path d="M24 19l3 8 8 6v3l-8-2-1 4h-4l-1-4-8 2v-3l8-6z"/></svg><b>Hangar</b></div>
+  <a href="#/" data-nav="">Discover</a><a href="#/categories" data-nav="categories">Categories</a><a href="#/mine" data-nav="mine">My apps</a><a href="#/updates" data-nav="updates">Updates <i id="badge" hidden></i></a>
+</nav>
+<main>
+  <header><form id="find" role="search"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3a7 7 0 1 0 4.3 12.5l5 5 1.4-1.4-5-5A7 7 0 0 0 10 3zm0 2a5 5 0 1 1 0 10 5 5 0 0 1 0-10z"/></svg><input id="q" type="search" placeholder="Search apps and packages" aria-label="Search apps and packages" autocomplete="off"></form></header>
+  <section id="view" tabindex="-1"></section>
+</main>
+<div id="toast" role="status" hidden></div>
+<script src="app.js"></script>
+</body></html>

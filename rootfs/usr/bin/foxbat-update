@@ -1,0 +1,466 @@
+#!/usr/bin/python3
+"""Updates Foxbat.
+
+  foxbat-update                     look for updates
+  foxbat-update apply               install everything except ChromiumOS
+  foxbat-update apply foxbat|gentoo|poopterm|chromiumos
+  foxbat-update undo chromiumos     go back to the ChromiumOS before the last update
+  foxbat-update repair chromiumos   install the same ChromiumOS again
+
+Poopterm is built from its newest release. ChromiumOS is put together as a package while you work, and
+installed while the computer restarts, because the desktop can't be replaced while it's running.
+If an update doesn't fit or doesn't build, what you have stays. If the desktop doesn't come up after a ChromiumOS
+update, starting the computer once more puts the old one back."""
+import fcntl, glob, json, os, platform, re, shutil, subprocess, sys, tarfile, tempfile, time, urllib.parse, urllib.request
+
+REPO = "/var/db/repos/foxbat"
+STATE = "/usr/foxbat/update"
+PENDING = STATE + "/pending.json"
+TRIAL = STATE + "/trial"         # there until a new ChromiumOS has shown its sign-in screen
+ARCH = {"aarch64": "arm64", "x86_64": "amd64"}.get(platform.machine(), platform.machine())
+ARCHIVE = "chromiumos-image-archive"
+BOARD = f"{ARCH}-generic-vm-public"
+CHROMIUMOS, POOPTERM = "chromeos-base/chromiumos", "x11-terms/poopterm"
+ENV = os.environ | {"NOCOLOR": "true", "EMERGE_DEFAULT_OPTS": ""}
+# ChromiumOS's files may be there already, belonging to no package. Its settings are part of it.
+OVER = ENV | {"FEATURES": "-collision-protect -protect-owned", "CONFIG_PROTECT": "-*"}
+
+
+class Problem(Exception):
+    pass
+
+
+def say(*a):
+    print(*a, flush=True)
+
+
+def get(url):
+    with urllib.request.urlopen(url, timeout=30) as r:
+        return r.read()
+
+
+def numbers(v):
+    return tuple(int(n) for n in re.findall(r"\d+", v))
+
+
+def run(*cmd, env=ENV, **kw):
+    return subprocess.run(cmd, env=env, stdin=subprocess.DEVNULL, **kw)
+
+
+def installed(package):
+    found = [os.path.basename(p)[len(package.split("/")[1]) + 1:] for p in glob.glob(f"/var/db/pkg/{package}-[0-9]*")]
+    return max(found, key=numbers) if found else None
+
+
+def ebuilds(package):
+    name = package.split("/")[1]
+    return sorted(glob.glob(f"{REPO}/{package}/{name}-*.ebuild"), key=lambda p: numbers(os.path.basename(p)))
+
+
+def binaries():
+    return ["--getbinpkg"] if ready_made() else []
+
+
+def ready_made():
+    try:
+        with open("/etc/foxbat/apps") as f:
+            return f.read().strip() != "source"
+    except FileNotFoundError:
+        return True
+
+
+# --- Foxbat -------------------------------------------------------------------------------------------------------------
+
+HOME = "https://github.com/vgs499p/foxbat"        # Foxbat's own files: the newest tag such as v26.12.1
+FOXBAT_PARTS = {"rootfs": "/", "overlay": REPO, "brand": "/usr/share/foxbat/brand"}
+
+
+def current_foxbat():
+    try:
+        with open("/usr/share/foxbat/version") as f:
+            return f.read().strip()
+    except FileNotFoundError:
+        return "0"
+
+
+def newest_foxbat():
+    p = run("git", "ls-remote", "--tags", "--refs", HOME, env=ENV | {"GIT_TERMINAL_PROMPT": "0"}, capture_output=True, text=True, timeout=60)
+    found = [m[1] for m in re.finditer(r"refs/tags/v(\d+(?:\.\d+)+)$", p.stdout, re.M)] if not p.returncode else []
+    return max(found, key=numbers) if found else None
+
+
+def check_foxbat():
+    have, new = current_foxbat(), newest_foxbat()
+    if new and numbers(new) > numbers(have):
+        return {"id": "foxbat", "name": "Foxbat", "about": f"{have} → {new}", "count": 1}
+
+
+def apply_foxbat(source=None):
+    """source: a folder with Foxbat's files, for trying them out."""
+    new = newest_foxbat() if not source else None
+    if not source and not check_foxbat():
+        return say("Foxbat is up to date.")
+    with tempfile.TemporaryDirectory(dir="/usr/foxbat/tmp") as tmp:
+        if not source:
+            say(f"Getting Foxbat {new}.")
+            archive = tmp + "/foxbat.tar.gz"
+            with open(archive, "wb") as f:
+                f.write(get(f"{HOME}/archive/refs/tags/v{new}.tar.gz"))
+            source = tmp + "/files"
+            os.mkdir(source)
+            with tarfile.open(archive) as t:
+                t.extractall(source, filter="tar")
+            source = os.path.join(source, os.listdir(source)[0])
+        with open(source + "/brand/build.py") as f:
+            version = re.search(r'^VERSION = "([\d.]+)"', f.read(), re.M)
+        if not version or new and version[1] != new or not os.access(source + "/rootfs/usr/libexec/foxbat/setup", os.X_OK):
+            raise Problem("This Foxbat isn't complete, so nothing was changed.")
+        wanted = {}
+        for part, to in FOXBAT_PARTS.items():
+            for top, _, files in os.walk(f"{source}/{part}"):
+                for n in files:
+                    path = os.path.join(top, n)
+                    wanted[os.path.normpath(os.path.join(to, os.path.relpath(path, f"{source}/{part}")))] = path
+        listing = STATE + "/files"
+        old = set()
+        if os.path.exists(listing):
+            with open(listing) as f:
+                old = set(f.read().splitlines())
+        for path, src in wanted.items():
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            if os.path.islink(src):
+                if os.path.lexists(path):
+                    os.remove(path)
+                os.symlink(os.readlink(src), path)
+                continue
+            shutil.copyfile(src, path + ".foxbat-new")
+            os.chmod(path + ".foxbat-new", 0o755 if os.access(src, os.X_OK) else 0o644)
+            os.replace(path + ".foxbat-new", path)      # whole or not at all
+        for path in old - set(wanted):
+            if os.path.lexists(path) and not os.path.isdir(path):
+                os.remove(path)
+        with open(listing, "w") as f:
+            f.write("\n".join(sorted(wanted)) + "\n")
+    if run("/usr/libexec/foxbat/setup").returncode:
+        raise Problem("Foxbat's files were updated, but not everything could be put into effect. Try again after restarting.")
+    with open("/usr/share/foxbat/version", "w") as f:
+        f.write(version[1] + "\n")
+    say(f"Foxbat {version[1]} is installed. Restart to use all of it.")
+
+
+# --- Gentoo ---------------------------------------------------------------------------------------------------------
+
+def world(*extra):
+    return ["emerge", "--color=n", "--quiet-build=y", "--update", "--deep", "--newuse", "--with-bdeps=n", "--backtrack=30", *binaries(),
+            f"--exclude={CHROMIUMOS}", f"--exclude={POOPTERM}", "--exclude=sys-kernel/gentoo-sources", *extra, "@world"]
+
+
+def sync():
+    stamp = STATE + "/synced"
+    if os.path.exists(stamp) and time.time() - os.path.getmtime(stamp) < 3600:
+        return
+    if run("emaint", "sync", "-r", "gentoo", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
+        raise Problem("Couldn't get Gentoo's list of packages. Check the internet connection.")
+    with open(stamp, "w"):
+        pass
+
+
+def check_gentoo():
+    sync()
+    p = run(*world("--pretend", "--quiet"), capture_output=True, text=True)
+    lines = re.findall(r"^\[(?:ebuild|binary)[^\]]*\]\s+(\S+)", p.stdout, re.M)
+    if p.returncode and not lines:
+        raise Problem("Portage couldn't work out Gentoo's updates:\n" + (p.stdout + p.stderr)[-1500:])
+    if lines:
+        return {"id": "gentoo", "name": "Gentoo", "about": ", ".join(re.sub(r"-\d.*", "", x.split("/")[-1]) for x in lines[:4]) + (" and more" if len(lines) > 4 else ""), "count": len(lines), "packages": lines}
+
+
+def apply_gentoo():
+    sync()
+    if run(*world("--keep-going")).returncode:
+        raise Problem("Some Gentoo packages couldn't be updated. The rest were.")
+
+
+# --- Poopterm -------------------------------------------------------------------------------------------------------
+
+def poopterm_home():
+    files = ebuilds(POOPTERM)
+    if not files:
+        raise Problem("Foxbat's package list has no Poopterm.")
+    with open(files[-1]) as f:
+        text = f.read()
+    return files[-1], text, re.search(r'^HOMEPAGE="(https://github\.com/[\w.-]+/[\w.-]+)"', text, re.M)[1]
+
+
+def newest_poopterm():
+    tags = run("git", "ls-remote", "--tags", "--refs", poopterm_home()[2], capture_output=True, text=True, timeout=60)
+    if tags.returncode:
+        raise Problem("Couldn't reach Poopterm's home on GitHub.")
+    found = [m[1] for m in re.finditer(r"refs/tags/v(\d+(?:\.\d+)+)$", tags.stdout, re.M)]
+    return max(found, key=numbers) if found else None
+
+
+def check_poopterm():
+    have, new = installed(POOPTERM), newest_poopterm()
+    if have and new and numbers(new) > numbers(re.sub(r"-r\d+$", "", have)):
+        return {"id": "poopterm", "name": "Poopterm", "about": f"{re.sub(r'-r[0-9]+$', '', have)} → {new}", "count": 1}
+
+
+def crates(lock):
+    """The Rust libraries named in Cargo.lock, as an ebuild lists them."""
+    out = []
+    for block in lock.split("[[package]]")[1:]:
+        f = dict(re.findall(r'^(name|version|source) = "([^"]+)"', block, re.M))
+        if "source" not in f:
+            continue
+        if not f["source"].startswith("registry+https://github.com/rust-lang/crates.io-index"):
+            raise Problem(f"This Poopterm uses a library that isn't on crates.io ({f['name']}). Its package needs to be updated by hand.")
+        if not re.fullmatch(r"[\w-]+", f["name"]) or not re.fullmatch(r"[\w.+-]+", f["version"]):
+            raise Problem("Poopterm's list of libraries can't be read.")
+        out.append(f"\t{f['name']}@{f['version']}")
+    if not out:
+        raise Problem("Poopterm's list of libraries is empty.")
+    return "\n".join(sorted(set(out)))
+
+
+def apply_poopterm():
+    new = newest_poopterm()
+    path, text, home = poopterm_home()
+    target = f"{REPO}/{POOPTERM}/poopterm-{new}.ebuild"
+    if not check_poopterm():
+        return say("Poopterm is up to date.")
+    made = not any(numbers(re.sub(r"-r\d+", "", os.path.basename(p))) == numbers(new) for p in ebuilds(POOPTERM))
+    if made:
+        lock = get(home.replace("https://github.com/", "https://raw.githubusercontent.com/") + f"/v{new}/Cargo.lock").decode()
+        block = f'CRATES="\n{crates(lock)}\n"'
+        with open(target, "w") as f:
+            f.write(re.sub(r'^CRATES="[^"]*"', lambda m: block, text, count=1, flags=re.M))
+    manifest = f"{REPO}/{POOPTERM}/Manifest"
+    shutil.copy(manifest, STATE + "/poopterm-Manifest")
+    say(f"Building Poopterm {new}. This takes a few minutes.")
+    ok = not made or run("ebuild", target, "manifest").returncode == 0
+    if not (ok and run("emerge", "--color=n", "--oneshot", "--quiet-build=y", *binaries(), f"={POOPTERM}-{new}").returncode == 0):
+        if made:
+            os.remove(target)
+            shutil.copy(STATE + "/poopterm-Manifest", manifest)
+        raise Problem(f"Poopterm {new} couldn't be built, so you still have the one you had.")
+    say("Open a new Poopterm window to use it.")
+
+
+# --- ChromiumOS -----------------------------------------------------------------------------------------------------
+
+def current_chromiumos():
+    v = installed(CHROMIUMOS)
+    if v:
+        return v
+    with open("/etc/lsb-release") as f:
+        d = dict(line.strip().split("=", 1) for line in f if "=" in line)
+    build = d.get("CHROMEOS_RELEASE_BUILD_NUMBER")
+    return f"{d['CHROMEOS_RELEASE_CHROME_MILESTONE']}.{build}.{d['CHROMEOS_RELEASE_BRANCH_NUMBER']}.{d['CHROMEOS_RELEASE_PATCH_NUMBER']}"
+
+
+def newest_chromiumos():
+    """The newest build Google has published whose disk is there. Google keeps only the last few."""
+    base = f"https://storage.googleapis.com/storage/v1/b/{ARCHIVE}/o"
+    have = numbers(current_chromiumos())
+    best = None
+    for release in range(have[0], have[0] + 4):
+        q = urllib.parse.urlencode({"prefix": f"{BOARD}/R{release}-", "delimiter": "/", "maxResults": 1000})
+        for p in json.loads(get(f"{base}?{q}")).get("prefixes", []):
+            m = re.fullmatch(re.escape(BOARD) + r"/R(\d+)-(\d+\.\d+\.\d+)/", p)
+            if not m or (best and numbers(f"{m[1]}.{m[2]}") <= numbers(best)):
+                continue
+            name = urllib.parse.quote(p + "chromiumos_test_image.tar.xz", safe="")
+            try:
+                get(f"{base}/{name}?fields=size")
+            except OSError:
+                continue
+            best = f"{m[1]}.{m[2]}"
+    return best
+
+
+def label(v):
+    n = numbers(v)
+    return f"{n[0]} (build {n[1]}" + (f".{n[2]}" if n[2] else "") + ")"
+
+
+def check_chromiumos():
+    try:
+        with open(PENDING) as f:
+            return {"id": "restart", "name": "ChromiumOS", "about": "Restart to finish updating", "count": 1, "version": json.load(f)["version"]}
+    except FileNotFoundError:
+        pass
+    have, new = current_chromiumos(), newest_chromiumos()
+    if new and numbers(new) > numbers(have):
+        return {"id": "chromiumos", "name": "ChromiumOS", "about": f"{label(have)} → {label(new)}. About 1.5 GB to download.", "count": 1}
+
+
+def arrange(version):
+    """Have the restart install this version, whose package is ready."""
+    with open(PENDING + ".new", "w") as f:
+        json.dump({"version": version}, f)
+    os.replace(PENDING + ".new", PENDING)
+    say("ChromiumOS is ready. It's installed the next time the computer restarts, which takes a few minutes longer than usual.")
+
+
+def package(version):
+    found = [p for end in ("gpkg.tar", "xpak") for p in glob.glob(f"/var/cache/binpkgs/**/chromiumos-{version}*{end}", recursive=True)]
+    return found[0] if found else None
+
+
+def apply_chromiumos(again=False):
+    found = check_chromiumos()
+    if found and found["id"] == "restart":
+        return say("ChromiumOS is ready. Restart to finish.")
+    if not found and not again:
+        return say("ChromiumOS is up to date.")
+    new = current_chromiumos() if again else newest_chromiumos()
+    free = shutil.disk_usage("/usr/foxbat").free + sum(os.path.getsize(f) for f in glob.glob(f"/var/cache/distfiles/chromiumos-{new}-*"))
+    if free < 7e9:
+        raise Problem(f"Updating ChromiumOS needs 7 GB of free space. There's {free / 1e9:.0f} GB.")
+    template = ebuilds(CHROMIUMOS)[-1]
+    target = f"{REPO}/{CHROMIUMOS}/chromiumos-{new}.ebuild"
+    made = not os.path.exists(target)
+    if made:
+        shutil.copy(template, target)
+    say(f"Getting ChromiumOS {label(new)}.")
+    ok = run("ebuild", target, "manifest").returncode == 0
+    say("Putting ChromiumOS together with Foxbat's changes.")
+    run("emaint", "--fix", "binhost", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    ok = ok and run("emerge", "--color=n", "--oneshot", "--quiet-build=y", "--nodeps", "--usepkg=n", "--getbinpkg=n", "--buildpkgonly", f"={CHROMIUMOS}-{new}").returncode == 0
+    if not ok or not package(new):
+        if made:
+            os.remove(target)
+        shutil.rmtree(f"/usr/foxbat/tmp/portage/{CHROMIUMOS}-{new}/work", ignore_errors=True)
+        raise Problem(f"ChromiumOS {label(new)} doesn't fit this Foxbat yet, so you still have {label(current_chromiumos())}.")
+    for f in glob.glob(f"/var/cache/distfiles/chromiumos-{new}-*"):
+        os.remove(f)
+    arrange(new)
+
+
+def undo_chromiumos():
+    have = current_chromiumos()
+    if os.path.exists(PENDING):
+        os.remove(PENDING)
+        return say("The waiting ChromiumOS update won't be installed.")
+    try:
+        with open(STATE + "/previous") as f:
+            old = f.read().strip()
+    except FileNotFoundError:
+        old = None
+    if not old or old == have or not package(old):
+        raise Problem("There's no earlier ChromiumOS to go back to.")
+    arrange(old)
+
+
+def finish():
+    """While starting, before the desktop: install the waiting ChromiumOS, then start again."""
+    try:
+        with open(PENDING) as f:
+            new = json.load(f)["version"]
+    except FileNotFoundError:
+        new = None
+    trial = None
+    if not new and os.path.exists(TRIAL):
+        with open(TRIAL) as f:
+            trial = json.load(f)
+        if trial["starts"] < 1:
+            trial["starts"] += 1
+            with open(TRIAL, "w") as f:
+                json.dump(trial, f)
+            return
+        os.remove(TRIAL)
+        new = trial["old"]      # the desktop didn't come up last time
+    if not new:
+        return
+    for _ in range(40):         # Portage's folders are mounted meanwhile
+        if os.path.isdir("/var/db/repos/foxbat"):
+            break
+        time.sleep(0.5)
+    if os.path.exists(PENDING):
+        os.remove(PENDING)      # whatever happens, try only once
+    old = current_chromiumos()
+    if trial and (new == old or not package(new)):
+        return
+    if installed(CHROMIUMOS) and not package(old):
+        run("quickpkg", "--include-config=y", f"={CHROMIUMOS}-{old}", stdout=subprocess.DEVNULL)
+    subprocess.run(["sync"])
+    with open("/usr/foxbat/update/last-log", "w") as log:
+        bad = run("emerge", "--color=n", "--nodeps", "--usepkgonly", "--getbinpkg=n", f"={CHROMIUMOS}-{new}", env=OVER, stdout=log, stderr=subprocess.STDOUT).returncode
+    if not bad:
+        with open(STATE + "/previous", "w") as f:
+            f.write(old + "\n")
+        if not trial and new != old:
+            with open(TRIAL, "w") as f:
+                json.dump({"old": old, "starts": 0}, f)
+        for p in glob.glob("/var/cache/binpkgs/chromeos-base/chromiumos/*"):      # keep this one and the last one
+            if not re.search(rf"chromiumos-({re.escape(new)}|{re.escape(old)})-", p):
+                os.remove(p)
+    subprocess.run(["sync"])
+    subprocess.run(["/sbin/reboot"])
+    time.sleep(120)
+
+
+# --------------------------------------------------------------------------------------------------------------------
+
+CHECK = {"foxbat": check_foxbat, "gentoo": check_gentoo, "poopterm": check_poopterm, "chromiumos": check_chromiumos}
+APPLY = {"foxbat": apply_foxbat, "gentoo": apply_gentoo, "poopterm": apply_poopterm, "chromiumos": apply_chromiumos}
+
+
+def check(as_json):
+    groups, problems = [], []
+    for name, f in CHECK.items():
+        try:
+            g = f()
+            if g:
+                groups.append(g)
+        except (Problem, OSError, subprocess.TimeoutExpired) as e:
+            problems.append({"id": name, "problem": str(e)})
+    if as_json:
+        return say(json.dumps({"groups": groups, "problems": problems}))
+    for g in groups:
+        say(f"{g['name']}: {g['about']}" + (f" ({g['count']} packages)" if g["id"] == "gentoo" else "") + ("" if g["id"] == "restart" else f"    foxbat-update apply {g['id']}"))
+    for p in problems:
+        say(f"{p['id']}: {p['problem']}")
+    if not groups and not problems:
+        say("Everything is up to date.")
+
+
+def main():
+    args = sys.argv[1:] or ["check"]
+    if args[0] in ("-h", "--help"):
+        return say(__doc__)
+    if os.geteuid():
+        os.execvp("sudo", ["sudo", os.path.realpath(__file__), *args])
+    os.makedirs(STATE, exist_ok=True)
+    os.chdir("/")
+    if args[0] == "finish":
+        return finish()
+    if args[0] == "started":
+        return os.path.exists(TRIAL) and os.remove(TRIAL)
+    if args[0] == "check":
+        return check("--json" in args)
+    lock = open(STATE + "/lock", "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        raise Problem("Foxbat is already being updated.")
+    if args == ["repair", "chromiumos"]:
+        return apply_chromiumos(again=True)
+    if args == ["undo", "chromiumos"]:
+        return undo_chromiumos()
+    if args[:2] == ["apply", "foxbat"] and len(args) == 4 and args[2] == "--from":
+        return apply_foxbat(os.path.abspath(args[3]))
+    if args[0] == "apply" and all(a in APPLY for a in args[1:]):
+        for a in args[1:] or ["foxbat", "gentoo", "poopterm"]:
+            APPLY[a]()
+        return
+    sys.exit(__doc__)
+
+
+try:
+    main()
+except (Problem, OSError, subprocess.TimeoutExpired) as e:
+    sys.exit(f"foxbat-update: {e}")
+except KeyboardInterrupt:
+    sys.exit(130)

@@ -1,0 +1,46 @@
+#!/bin/bash
+# The first program on a Mac. Gets the disk ready for ChromiumOS's own start-up, then hands over to it.
+# The Gravity Linux installer only writes pictures of disks, so the first start also makes things the right size.
+export PATH=/usr/bin:/usr/sbin:/bin:/sbin
+mount -t proc proc /proc; mount -t sysfs sysfs /sys; mount -t tmpfs tmpfs /run
+say() { echo "foxbat: $*" > /dev/kmsg; }
+number() { cat "/sys/class/block/$1/partition"; }
+me=$(basename "$(readlink -f "/sys/dev/block/$(stat -c %Hd:%Ld /)")")
+state='' oem='' esp=''
+for p in "$(dirname "$(readlink -f "/sys/class/block/$me")")"/*/partition; do
+	p=$(basename "$(dirname "$p")")
+	[ "$p" = "$me" ] && continue
+	case "$(blkid -p -o value -s TYPE "/dev/$p" 2>/dev/null):$(blkid -p -o value -s LABEL "/dev/$p" 2>/dev/null)" in
+		ext4:FOXBAT-NEW) say "making room for accounts"; mkfs.ext4 -qF -m 0 -O encrypt -L STATE "/dev/$p" && state=$p ;;
+		ext4:STATE) state=$p ;;
+		ext4:OEM) oem=$p ;;
+		vfat:*) if [ -z "$esp" ]; then
+				mkdir -p /run/esp
+				if mount -t vfat -o ro "/dev/$p" /run/esp; then
+					if [ -e /run/esp/foxbat/grub.cfg ]; then esp=$p; else umount /run/esp; fi
+				fi
+			fi ;;
+	esac
+done
+# ChromiumOS finds its partitions by number, and on a Mac they come after Apple's.
+vars=/usr/sbin/partition_vars.json
+new=$(sed -E ${state:+-e "s/(\"PARTITION_NUM_STATE\": \")[0-9]+/\1$(number "$state")/g"} ${oem:+-e "s/(\"PARTITION_NUM_OEM\": \")[0-9]+/\1$(number "$oem")/g"} \
+	${esp:+-e "s/(\"PARTITION_NUM_EFI_SYSTEM\": \")[0-9]+/\1$(number "$esp")/g"} -e "s/(\"PARTITION_NUM_ROOT_A\": \")[0-9]+/\1$(number "$me")/g" "$vars")
+[ -n "$new" ] && [ "$new" != "$(cat $vars)" ] && printf %s "$new" > $vars.new && mv $vars.new $vars
+[ -n "$state" ] || say "the partition for accounts is missing"
+if [ ! -e /etc/foxbat/full-size ] && resize2fs "/dev/$me" >/dev/kmsg 2>&1; then touch /etc/foxbat/full-size; fi
+if [ -n "$esp" ]; then
+	# Apple's firmware for Wi-Fi, Bluetooth and the trackpad, which Gravity's installer took from macOS.
+	fw=/run/esp/vendorfw/firmware.cpio
+	if [ -s $fw ] && ! cmp -s $fw /vendorfw/.foxbat; then
+		rm -rf /vendorfw; (cd / && cpio -idu --quiet --no-absolute-filenames 'vendorfw' 'vendorfw/*' < $fw) && cp $fw /vendorfw/.foxbat
+	fi
+	# "Build from source" in Gravity's installer.
+	if [ -s /run/esp/foxbat/apps ] && ! cmp -s /run/esp/foxbat/apps /etc/foxbat/apps && grep -qxE 'ready|source' /run/esp/foxbat/apps && [ ! -e /etc/foxbat/apps-set ]; then
+		/usr/libexec/foxbat/installer/install --set-apps "$(cat /run/esp/foxbat/apps)" && touch /etc/foxbat/apps-set
+	fi
+	umount /run/esp
+fi
+sync
+umount -l /run /sys /proc
+exec /sbin/init "$@"

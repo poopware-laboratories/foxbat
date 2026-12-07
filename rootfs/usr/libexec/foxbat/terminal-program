@@ -1,0 +1,14 @@
+#!/bin/bash
+# Poopterm has no option to run a program, only a shell. launchd.py gives it this as the shell.
+# The first tab runs the program; tabs opened after it are ordinary shells.
+export SHELL=/bin/bash
+run=$FOXBAT_RUN
+unset FOXBAT_RUN
+if [ -n "$run" ] && mv "$run" "$run.used" 2>/dev/null; then
+	mapfile -d '' -t argv < "$run.used"
+	rm -f "$run.used"
+	printf '\e]0;%s\a' "$FOXBAT_TITLE"
+	unset FOXBAT_TITLE
+	exec "${argv[@]}"
+fi
+exec /bin/bash -l

@@ -1,0 +1,212 @@
+#!/usr/bin/python3
+"""The graphical installer. The work is done by `install`, next to this file."""
+import json, os, subprocess, sys, threading
+import gi
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, Pango
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+ENGINE = os.environ.get("FOXBAT_ENGINE", HERE + "/install")
+PICTURE = "/usr/share/foxbat/wallpapers/Pixel art/Dusk.png"
+CSS = b"""
+* { font-family: "Google Sans", "Noto Sans", sans-serif; -gtk-icon-style: symbolic; }
+window { background: #12223c; }
+.card { background: #fdfcff; border-radius: 28px; padding: 40px 44px 28px 44px; color: #1b1c1f; box-shadow: 0 12px 40px rgba(0,0,0,.45); }
+.title { font-size: 28px; font-weight: 500; color: #1b1c1f; }
+.text { font-size: 15px; color: #45474d; }
+.note { font-size: 13px; color: #5d6067; }
+.bad { color: #b3261e; }
+.choice { background: #f0f2f8; border: 2px solid #f0f2f8; border-radius: 18px; padding: 16px 20px; box-shadow: none; text-shadow: none; }
+.choice:hover { background: #e7ebf5; }
+.choice:focus { outline: none; border-color: #b6c4e8; }
+.choice:checked { background: #dde6ff; border-color: #2b5bc4; }
+.choice:disabled { opacity: .5; }
+.choice .name { font-size: 16px; font-weight: 600; color: #1b1c1f; }
+.choice .about { font-size: 13px; color: #45474d; }
+.tag { background: #2b5bc4; color: white; border-radius: 9px; padding: 1px 9px; font-size: 11px; font-weight: 600; }
+button.go, button.stay { border-radius: 20px; padding: 9px 26px; font-size: 14px; font-weight: 600; border: none; box-shadow: none; text-shadow: none; min-height: 22px; }
+button.go { background: #2b5bc4; color: white; }
+button.go:hover { background: #3a69d0; }
+button.go:disabled { background: #d9dbe1; color: #9a9ca3; }
+button.danger { background: #b3261e; }
+button.danger:hover { background: #c4352c; }
+button.stay { background: transparent; color: #2b5bc4; }
+button.stay:hover { background: #e7ebf5; }
+button.go:focus, button.stay:focus { outline: 2px solid #8fa8e6; outline-offset: -4px; -gtk-outline-radius: 18px; }
+progressbar trough { background: #dfe4f0; border: none; border-radius: 5px; min-height: 10px; }
+progressbar progress { background: #2b5bc4; border: none; border-radius: 5px; min-height: 10px; }
+"""
+
+
+def label(text, style="text", **kw):
+    w = Gtk.Label(label=text, xalign=0, wrap=True, max_width_chars=58, **kw)
+    w.get_style_context().add_class(style)
+    return w
+
+
+def size(n):
+    return f"{n / 1e9:.0f} GB" if n < 1e12 else f"{n / 1e12:.1f} TB"
+
+
+class Choice(Gtk.RadioButton):
+    def __init__(self, group, name, about, tag=None):
+        super().__init__(group=group, draw_indicator=False)
+        self.get_style_context().add_class("choice")
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        top = Gtk.Box(spacing=10)
+        top.pack_start(label(name, "name"), False, False, 0)
+        if tag:
+            t = Gtk.Label(label=tag, valign=Gtk.Align.CENTER)
+            t.get_style_context().add_class("tag")
+            top.pack_start(t, False, False, 0)
+        box.add(top)
+        box.add(label(about, "about"))
+        self.add(box)
+
+
+class Installer(Gtk.Window):
+    def __init__(self):
+        super().__init__(title="Install Foxbat")
+        self.disk, self.apps = None, "ready"
+        self.set_default_size(1280, 800)
+        over = Gtk.Overlay()
+        self.add(over)
+        self.canvas = Gtk.DrawingArea()
+        self.canvas.connect("draw", self.paint)
+        over.add(self.canvas)
+        try:
+            self.picture = GdkPixbuf.Pixbuf.new_from_file(PICTURE)
+        except GLib.Error:
+            self.picture = None
+        self.scaled = None
+        self.card = Gtk.Box(halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
+        self.card.set_size_request(640, 470)
+        self.card.get_style_context().add_class("card")
+        over.add_overlay(self.card)
+        self.connect("delete-event", lambda *a: True)
+        self.welcome()
+
+    def paint(self, area, cr):
+        w, h = area.get_allocated_width(), area.get_allocated_height()
+        if not self.picture:
+            return
+        if not self.scaled or self.scaled[0] != (w, h):
+            pw, ph = self.picture.get_width(), self.picture.get_height()
+            k = max(w / pw, h / ph)
+            self.scaled = (w, h), self.picture.scale_simple(int(pw * k) + 1, int(ph * k) + 1, GdkPixbuf.InterpType.NEAREST)
+        pix = self.scaled[1]
+        Gdk.cairo_set_source_pixbuf(cr, pix, (w - pix.get_width()) / 2, (h - pix.get_height()) / 2)
+        cr.paint()
+
+    def page(self, title, *body, back=None, go=None, go_text="Next", danger=False):
+        for c in self.card.get_children():
+            self.card.remove(c)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        box.add(label(title, "title"))
+        for w in body:
+            box.add(w)
+        row = Gtk.Box(spacing=8, halign=Gtk.Align.END)
+        self.go = None
+        if back:
+            b = Gtk.Button(label="Back")
+            b.get_style_context().add_class("stay")
+            b.connect("clicked", lambda *_: back())
+            row.add(b)
+        if go:
+            self.go = Gtk.Button(label=go_text)
+            self.go.get_style_context().add_class("go")
+            if danger:
+                self.go.get_style_context().add_class("danger")
+            self.go.connect("clicked", lambda *_: go())
+            row.add(self.go)
+        box.pack_end(row, False, False, 0)
+        self.card.pack_start(box, True, True, 0)
+        self.show_all()
+        if self.go and not danger:
+            self.go.grab_focus()
+
+    def welcome(self):
+        self.page("Install Foxbat",
+                  label("ChromeOS's simplicity on top, Gentoo underneath."),
+                  label("This takes about five minutes. You don't need the internet.\n\nYou'll pick a disk first. Nothing changes until you confirm."),
+                  go=self.pick_disk, go_text="Get started")
+
+    def pick_disk(self):
+        p = subprocess.run([ENGINE, "--list"], capture_output=True, text=True)
+        found = json.loads(p.stdout) if p.returncode == 0 else []
+        usable = [d for d in found if d["big"]]
+        if not usable:
+            small = f" The disks here are smaller than the 24 GB it needs." if found else ""
+            return self.page("No disk to install on", label("Foxbat needs a disk other than the one it's starting from." + small),
+                             back=self.welcome, go=self.pick_disk, go_text="Look again")
+        group, rows = None, []
+        self.disk = self.disk if self.disk in usable else usable[0]
+        for d in found:
+            holds = "Holds: " + ", ".join(d["holds"][:5]) + ("…" if len(d["holds"]) > 5 else "") if d["holds"] else "Empty"
+            c = Choice(group, f"{d['model']}, {size(d['size'])}", f"{d['path']} · {holds if d['big'] else 'Too small'}")
+            group = group or c
+            c.set_sensitive(d["big"])
+            if d == self.disk:
+                c.set_active(True)
+            c.connect("toggled", lambda w, d=d: w.get_active() and setattr(self, "disk", d))
+            rows.append(c)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        for c in rows:
+            box.add(c)
+        scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, propagate_natural_height=True, max_content_height=230)
+        scroll.add(box)
+        self.page("Where should Foxbat go?", label("Foxbat uses the whole disk and erases what's on it."), scroll, back=self.welcome, go=self.pick_apps)
+
+    def pick_apps(self):
+        a = Choice(None, "Ready-made apps", "Installs apps in seconds. Includes Hangar, an app store for Gentoo and Flatpak apps.", "Recommended")
+        b = Choice(a, "Build from source", "The Gentoo way: apps are compiled for this computer, from the terminal. Large apps can take hours. No app store.")
+        (b if self.apps == "source" else a).set_active(True)
+        a.connect("toggled", lambda w: setattr(self, "apps", "ready" if w.get_active() else "source"))
+        self.page("How do you want to get apps?", a, b, back=self.pick_disk, go=self.confirm)
+
+    def confirm(self):
+        d = self.disk
+        holds = ", ".join(d["holds"]) if d["holds"] else None
+        self.page("Erase this disk?",
+                  label(f"{d['model']}, {size(d['size'])} ({d['path']})", "name"),
+                  label("Everything on it will be permanently erased" + (f", including: {holds}." if holds else "."), "bad"),
+                  label("Apps: " + ("ready-made, with the Hangar app store" if self.apps == "ready" else "built from source")),
+                  back=self.pick_apps, go=self.install, go_text="Erase and install", danger=True)
+
+    def install(self):
+        self.bar = Gtk.ProgressBar()
+        self.status = label("Starting")
+        self.page("Installing Foxbat", self.status, self.bar, label("Keep the computer on and plugged in.", "note"))
+        threading.Thread(target=self.work, daemon=True).start()
+
+    def work(self):
+        p = subprocess.Popen([ENGINE, "--disk", self.disk["path"], "--apps", self.apps], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        for line in p.stdout:
+            n, _, text = line.strip().partition(" ")
+            if n.isdigit():
+                GLib.idle_add(self.progress, int(n), text)
+        err = p.stderr.read()
+        GLib.idle_add(self.failed, err.strip()) if p.wait() else GLib.idle_add(self.finished)
+
+    def progress(self, n, text):
+        self.bar.set_fraction(n / 100)
+        self.status.set_text(f"{text}… {n}%")
+
+    def failed(self, err):
+        self.page("Foxbat wasn't installed", label("The disk may be partly erased. You can try again."), label(err[-500:], "bad"), go=self.pick_disk, go_text="Try again")
+
+    def finished(self):
+        self.page("Foxbat is installed", label("Remove the install disk when the computer restarts, then make your account."), go=self.leave, go_text="Restart now")
+
+    def leave(self):
+        open("/run/installer/done", "w").close()
+        Gtk.main_quit()
+
+
+css = Gtk.CssProvider()
+css.load_from_data(CSS)
+Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_USER)
+w = Installer()
+w.fullscreen()
+w.show_all()
+Gtk.main()

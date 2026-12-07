@@ -1,0 +1,2 @@
+# Foxbat has its own versions of these, and none are called stable.
+*/*::foxbat ~arm64 ~amd64

@@ -1,0 +1,28 @@
+# Foxbat: when a package is about to replace one of ChromiumOS's files, keep the original first. Chrome runs with the saved libraries.
+foxbat_keep_originals() {
+	local keep=/usr/lib64/chromeos old=/usr/foxbat/replaced f d t
+	[[ -d ${D} && -z ${ROOT%/} && ${CATEGORY} != chromeos-base ]] || return 0
+	while IFS= read -r -d '' f; do
+		f=/${f#./}
+		d=$f
+		# Portage sees /lib64, /bin and so on through the merged /usr.
+		[[ -e $d || -L $d ]] || continue
+		[[ -d $d ]] && continue
+		[[ -e $keep/${f##*/} || -e $old$f ]] && continue
+		qfile -qC -- "$f" 2>/dev/null | grep -qv "^chromeos-base/chromiumos" && continue
+		case $f in
+			/usr/lib64/dri/*.so) mkdir -p "$keep/dri"; cp -aL "$d" "$keep/dri/" ;;
+			/usr/lib64/*/*) t=1 ;;
+			/usr/lib64/*.so|/usr/lib64/*.so.*) mkdir -p "$keep"; cp -aL "$d" "$keep/" ;;
+			*) t=1 ;;
+		esac
+		if [[ -n $t ]]; then mkdir -p "$old${f%/*}"; cp -a "$d" "$old$f"; t=; fi
+		einfo "Foxbat: kept ChromiumOS's $f"
+	done < <(cd "${D}" && find . \( -type f -o -type l \) -print0)
+}
+if [[ ${EBUILD_PHASE} == preinst ]]; then foxbat_keep_originals; fi
+# Give newly installed programs a launcher icon (it shows at the next login).
+if [[ ${EBUILD_PHASE} == postinst || ${EBUILD_PHASE} == postrm ]] && [[ -z ${ROOT%/} && -x /usr/libexec/foxbat/launchd.py ]]; then
+	python3 -I /usr/libexec/foxbat/fix-libs
+	python3 /usr/libexec/foxbat/launchd.py generate >/dev/null 2>&1
+fi
