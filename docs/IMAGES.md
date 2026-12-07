@@ -2,9 +2,11 @@
 
 ## What works today
 
-`scripts/build-image.sh` makes `out/images/foxbat-26.12.0-aarch64-installer.img` from the running Foxbat. It starts from UEFI, asks for a disk and how to get apps, and installs in a minute or two without the internet. Try it in QEMU:
+`scripts/build-image.sh` makes `out/images/foxbat-26.12.0-aarch64.iso` from the running Foxbat. It starts from UEFI, as a disc or copied to a USB stick, asks for a disk and how to get apps, and installs in a few minutes without the internet. Try it in QEMU:
 
-    scripts/try-image.sh out/images/foxbat-26.12.0-aarch64-installer.img test.qcow2
+    scripts/try-image.sh out/images/foxbat-26.12.0-aarch64.iso test.qcow2
+
+The ISO holds the whole system as one compressed file. A small program, `rootfs/usr/src/foxbat/iso-init.c`, finds the disc, opens that file and starts the installer.
 
 It's copied from the running system, without accounts, keys or passwords. The rest of this page is the plan for building from nothing, and for x86-64.
 

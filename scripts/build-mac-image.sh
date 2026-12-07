@@ -1,5 +1,5 @@
 #!/bin/bash
-# Make Foxbat for this Mac, as a package for Gravity Linux's installer. Nothing is installed.  Output: out/mac/gravity-repository
+# Make Foxbat for Macs, as a package for Gravity Linux's (M4) and Asahi Linux's (M1 and M2) installers. Nothing is installed.  Output: out/mac/gravity-repository
 # Needs build-kernel-mac.sh to have been run, and Gravity's boot.bin and m1n1.bin in out/mac/gravity.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -25,19 +25,22 @@ with zipfile.ZipFile(out, \"w\", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
 "; stat -c "%n %s" *.img >&2; rm -rf /usr/foxbat/tmp/image; fstrim / >&2' </dev/null > "$out/os/$name"
 cp "$root/out/mac/gravity/m1n1.bin" "$out/boot/m1n1.bin"
 (cd "$out/boot" && shasum -a 256 m1n1.bin > m1n1.bin.sha256)
-python3 -I - "$out" "$name" "$version" <<'P'
+python3 -I - "$out" "$name" "$version" "$root/rootfs/usr/share/foxbat/macs" <<'P'
 import json, sys, zipfile
-out, name, version = sys.argv[1:]
+out, name, version, macs = sys.argv[1:]
+boards = [(l.split()[0], l.split()[1]) for l in open(macs) if l.strip() and l[0] != '#']
 with zipfile.ZipFile(f"{out}/os/{name}") as z:
     size = {i.filename: i.file_size for i in z.infolist()}
 GIB = 1 << 30
 assert size["root.img"] % 4096 == 0 and size["root.img"] < 28 * GIB
-def entry(title, short, esp):
+def entry(title, short, esp, project):
     part = lambda name, bytes, image, **kw: {"name": name, "type": "Linux", "size": f"{bytes}B", "image": image, **kw}
-    return {"name": title, "default_os_name": short, "boot_object": "m1n1.bin", "next_object": "m1n1/boot.bin", "package": name, "supported_boards": ["j713"],
+    return {"name": title, "default_os_name": short, "boot_object": "m1n1.bin", "next_object": "m1n1/boot.bin", "package": name, "supported_boards": [b for b, p in boards if p == project],
             "partitions": [{"name": "EFI", "type": "EFI", "size": f"{500 << 20}B", "format": "fat", "volume_id": "0x46425854", "copy_firmware": True, "copy_installer_data": True, "source": esp},
                            part("OEM", 16 << 20, "oem.img"), part("Foxbat", 28 * GIB, "root.img"), part("Accounts", 8 * GIB, "state.img", expand=True)]}
-json.dump({"os_list": [entry(f"Foxbat {version}, with ready-made apps and the Hangar app store", "Foxbat", "esp"),
-                       entry(f"Foxbat {version}, with apps built from source on this Mac", "Foxbat", "esp-source")]}, open(f"{out}/installer_data.json", "w"), indent=2)
+# The same Foxbat for both, but each installer has a list of its own.
+for project, f in (("gravity", "installer_data.json"), ("asahi", "installer_data-asahi.json")):
+    json.dump({"os_list": [entry(f"Foxbat {version} (experimental), with ready-made apps and the Hangar app store", "Foxbat", "esp", project),
+                           entry(f"Foxbat {version} (experimental), with apps built from source on this Mac", "Foxbat", "esp-source", project)]}, open(f"{out}/{f}", "w"), indent=2)
 P
 ls -lhR "$out"

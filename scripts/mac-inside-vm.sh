@@ -27,7 +27,7 @@ P
 sed -i 's/^MAKEOPTS=.*/MAKEOPTS="-j8"/' $R/etc/portage/make.conf
 files=$(for f in $R/usr/bin/cras $R/usr/bin/cras_test_client $R/usr/lib64/libcras.so* $R/usr/lib64/alsa-lib/*cras*; do [ -f "$f" ] && [ ! -L "$f" ] && echo "$f"; done)
 /usr/libexec/foxbat/any-page-size $files
-test -x $R/usr/libexec/foxbat/pages-4k; test -x $R/usr/libexec/foxbat/mac-init; grep -q pages-4k $R/etc/init/ui.override
+test -x $R/usr/libexec/foxbat/pages-4k; test -x $R/usr/libexec/foxbat/mac-init; test -x $R/usr/libexec/foxbat/mac-profile; rm -f $R/etc/foxbat/mac; grep -q pages-4k $R/etc/init/ui.override
 df -h $R | tail -n 1
 umount $R; umount $W/sq; rm $W/root.squashfs
 e2fsck -fy $M/root.img >/dev/null || [ $? -le 1 ]

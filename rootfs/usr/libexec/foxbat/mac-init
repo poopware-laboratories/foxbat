@@ -4,6 +4,7 @@
 export PATH=/usr/bin:/usr/sbin:/bin:/sbin
 mount -t proc proc /proc; mount -t sysfs sysfs /sys; mount -t tmpfs tmpfs /run
 say() { echo "foxbat: $*" > /dev/kmsg; }
+/usr/libexec/foxbat/mac-profile
 number() { cat "/sys/class/block/$1/partition"; }
 me=$(basename "$(readlink -f "/sys/dev/block/$(stat -c %Hd:%Ld /)")")
 state='' oem='' esp=''
