@@ -1,0 +1,4 @@
+#!/bin/bash
+# ChromiumOS's start-up runs this before it shows a message. Foxbat doesn't powerwash (see no-powerwash), so it doesn't say so either.
+case "${1:-}" in power_wash|self_repair|enter_dev|leave_dev) exit 0 ;; esac
+exit 1

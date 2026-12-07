@@ -3,6 +3,7 @@
   cr-input { --cr-input-error-display: none; margin-bottom: 28px; border-bottom: 1px solid rgba(90, 60, 40, 0.55); }
   #foxbatShow { display: flex; align-items: center; gap: 10px; font-size: 14px; margin: -8px 0 12px; color: var(--cros-sys-on_surface, #1b1b1f); }
   #foxbatShow input { width: 18px; height: 18px; margin: 0; accent-color: var(--cros-sys-primary, #0b57d0); }
+  #foxbatStatus { color: var(--cros-sys-on_surface, #1b1b1f); font-size: 14px; }
   #foxbatError { color: var(--cros-sys-error, #b3261e); min-height: 40px; font-size: 14px; }
 </style>
 <oobe-adaptive-dialog role="dialog" for-step="create" aria-label="Create your Foxbat account">
@@ -15,6 +16,7 @@
       <cr-input id="password" type="[[passwordType_(show_)]]" label="Password (at least 4 characters)" value="{{password_}}"></cr-input>
       <cr-input id="confirm" type="[[passwordType_(show_)]]" label="Confirm password" value="{{confirm_}}"></cr-input>
       <label id="foxbatShow"><input type="checkbox" on-change="onShow_" checked="[[show_]]">Show password</label>
+      <div id="foxbatStatus" role="status">[[status_]]</div>
       <div id="foxbatError" role="alert">[[error_]]</div>
     </div>
   </div>

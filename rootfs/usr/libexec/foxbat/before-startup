@@ -1,0 +1,66 @@
+#!/bin/bash
+# Runs just before ChromiumOS's own start-up, when only the system partition is in use.
+# - Repairs the partition with the accounts. ChromiumOS erases one it can't open.
+# - Takes away requests to erase the computer ("powerwash").
+# - Keeps a second name for /var's file, with its key and the simulated security chip (TPM) it can't be opened without. If they are
+#   damaged, ChromiumOS restarts forever, or makes a new, empty /var (which safe-start notices). Then the kept ones are put back.
+#   Passwords are checked by the chip together with low_entropy_creds. If those two aren't from the same moment, no password works.
+export PATH=/usr/bin:/usr/sbin:/bin:/sbin
+tries=/usr/foxbat/start-tries           # how often start-up has failed; safe-start takes it away
+say() { echo "foxbat: $*" > /dev/kmsg; }
+inode() { stat -c %i "$1" 2>/dev/null; }
+# Is this a file system that can be opened, perhaps after a repair?
+repair() { e2fsck -p "$1" >/dev/null 2>&1; [ $? -lt 4 ] && return; say "repairing ${1##*/}"; e2fsck -fy "$1" >/dev/kmsg 2>&1; [ $? -lt 4 ]; }
+
+me=$(readlink -f "/sys/dev/block/$(stat -c %Hd:%Ld /)") state=''
+for p in "${me%/*}"/*/partition; do
+	p=/dev/$(basename "${p%/partition}")
+	# Never by number: on a Mac, the same disk has macOS on it.
+	case "$(blkid -p -o value -s TYPE "$p" 2>/dev/null):$(blkid -p -o value -s LABEL "$p" 2>/dev/null)" in
+		ext4:STATE) state=$p; break ;;
+		:) if grep -qx PARTNAME=STATE "/sys/class/block/${p#/dev/}/uevent"; then state=$p; fi ;;     # so damaged that it isn't recognized
+	esac
+done
+[ -n "$state" ] || exit 0
+repair "$state"
+m=/run/foxbat-state; mkdir -p $m
+mount -t ext4 -o nosuid,nodev,noexec "$state" $m || exit 0
+if [ -e $m/factory_install_reset ] || [ -L $m/factory_install_reset ]; then
+	say "something asked to erase this computer; it won't be: $(head -c 200 $m/factory_install_reset 2>/dev/null)"
+	rm -rf $m/factory_install_reset
+fi
+
+keep=$m/unencrypted/foxbat chip=$m/unencrypted/tpm2-simulator/NVChip creds=$m/home/.shadow/low_entropy_creds
+mkdir -p $keep; chmod 700 $keep
+restore=''
+[ ! -e $keep/restore ] || restore=1
+if [ -s $chip ] && ! repair $chip; then restore=1; fi
+if [ -e $m/mount_encrypted_failed ]; then       # ChromiumOS couldn't open /var, and has restarted
+	rm -f $m/mount_encrypted_failed
+	n=$(($(cat $tries 2>/dev/null || echo 0) + 1)); mkdir -p /usr/foxbat; echo $n > $tries
+	[ $n -lt 2 ] || restore=1
+	rm -f $keep/good                            # nothing to go back to
+fi
+if [ -n "$restore" ] && [ -s $keep/block ] && [ -s $keep/key ] && [ -s $keep/chip ]; then
+	say "putting back what opens /var"
+	[ "$(inode $m/encrypted.block)" = "$(inode $keep/block)" ] || ln -f $keep/block $m/encrypted.block
+	cp -p $chip $keep/chip.damaged; cp -p $keep/key $m/encrypted.key; cp -p --sparse=always $keep/chip $chip
+	if [ -d $keep/creds ]; then
+		rm -rf $keep/creds.damaged; mkdir -p ${creds%/*}; [ ! -e $creds ] || mv $creds $keep/creds.damaged
+		cp -a $keep/creds $creds
+	fi
+	rm -f $keep/restore $m/encrypted.needs-finalization
+elif [ -z "$restore" ] && [ -e $keep/good ]; then       # the last start worked, so this is what to go back to
+	rm -f $keep/good
+	if [ -s $m/encrypted.block ] && [ -s $m/encrypted.key ] && [ -s $chip ]; then
+		[ "$(inode $m/encrypted.block)" = "$(inode $keep/block)" ] || ln -f $m/encrypted.block $keep/block
+		cp -p $m/encrypted.key $keep/key
+		rm -rf $keep/creds.new
+		if cp -p --sparse=always $chip $keep/chip.new && { [ ! -d $creds ] || cp -a $creds $keep/creds.new; }; then
+			rm -rf $keep/creds; mv $keep/chip.new $keep/chip; [ ! -d $keep/creds.new ] || mv $keep/creds.new $keep/creds
+		fi
+	fi
+fi
+sync; umount $m; rmdir $m
+if [ "$(cat $tries 2>/dev/null || echo 0)" -ge 3 ]; then exec /usr/libexec/foxbat/no-powerwash --shell; fi
+exit 0

@@ -1,0 +1,134 @@
+#!/usr/bin/python3
+"""Runs before the desktop starts. Makes the simulated security chip (TPM) safe against power cuts, and deals with what one left unfinished.
+ChromiumOS would erase the computer for these:
+
+- /var is a new one, because start-up couldn't open the real one. Puts it back (see before-startup).
+- The file with the owner's key is damaged.
+- Making an account didn't finish. An account that has a password is complete; one that hasn't can't hold anything, and is set aside."""
+import glob, hashlib, json, os, subprocess, sys, time
+
+STATEFUL = "/mnt/stateful_partition"
+KEEP = STATEFUL + "/unencrypted/foxbat"
+SETTINGS = "/home/chronos/Local State"
+OWNER = "/var/lib/devicesettings/owner.key"
+UNFINISHED = ("incomplete_login_user_account_v2", "incomplete_login_user_account")
+
+
+def say(text):
+    with open("/dev/kmsg", "w") as f:
+        f.write(f"foxbat: {text}\n")
+
+
+def there(name):
+    return os.path.exists(f"{KEEP}/{name}")
+
+
+def touch(name):
+    with open(f"{KEEP}/{name}", "w") as f:
+        os.fsync(f.fileno())
+
+
+def var():
+    if os.path.exists("/usr/foxbat/start-tries"):
+        os.remove("/usr/foxbat/start-tries")
+    os.makedirs(KEEP, 0o700, exist_ok=True)
+    block = STATEFUL + "/encrypted.block"
+    if not os.path.exists(block):
+        return
+    if there("block") and not os.path.samefile(block, KEEP + "/block"):
+        if there("tried"):      # it didn't help. Both are kept, and life goes on with the new one.
+            say("/var can't be opened; it was set aside")
+            os.rename(KEEP, f"{KEEP}-{int(time.time())}")
+            os.makedirs(KEEP, 0o700)
+        elif there("key") and there("chip"):
+            say("start-up made a new /var; starting again with the old one")
+            touch("tried")
+            touch("restore")
+            os.sync()
+            subprocess.run(["reboot", "-f"])
+            time.sleep(30)
+    elif there("tried"):
+        os.remove(KEEP + "/tried")
+    touch("good")
+
+
+def chip():
+    """The simulated chip doesn't make sure that what it remembers is on the disk, and it changes with every sign-in. Programs that rely
+    on it do make sure. After a power cut, it would be behind them, and then no password ever works again. So: write at once."""
+    pid = subprocess.run(["pgrep", "-of", "^/usr/bin/tpm2-simulator"], capture_output=True, text=True).stdout.strip()
+    at = STATEFUL + "/unencrypted/tpm2-simulator/NVChip_mount"
+    if pid and subprocess.run(["nsenter", "-t", pid, "-m", "sh", "-c", f"chattr +SD {at} && chattr +S {at}/NVChip && for f in log tree_data; do [ ! -e {at}/$f ] || chattr +S {at}/$f; done"],
+                              capture_output=True).returncode:
+        say("safe-start: the simulated TPM can't be made safe")
+    os.sync()
+
+
+def owner():
+    if os.path.exists(OWNER) and subprocess.run(["openssl", "pkey", "-pubin", "-inform", "DER", "-in", OWNER, "-noout"], capture_output=True).returncode:
+        say("the owner's key is damaged; it was set aside")
+        os.rename(OWNER, f"{OWNER}.damaged")
+
+
+def without(value, email):
+    """The same settings, without this account."""
+    if isinstance(value, dict):
+        return {k: without(v, email) for k, v in value.items() if k != email and not (isinstance(v, dict) and v.get("email") == email)}
+    if isinstance(value, list):
+        return [without(v, email) for v in value if v != email and not (isinstance(v, dict) and v.get("email") == email)]
+    return value
+
+
+def one_account(s, email):
+    with open("/var/lib/system_salt", "rb") as f:
+        name = hashlib.sha1(f.read() + email.encode()).hexdigest()
+    home = f"{STATEFUL}/home/.shadow/{name}"        # also seen at /home/.shadow, but things can't be moved out of there
+    if any(os.path.getsize(p) for p in glob.glob(home + "/auth_factors/password.*")) and os.listdir(home + "/user_secret_stash"):
+        say("an account was being made when the computer stopped; it's complete")
+        return s
+    say("an account was being made when the computer stopped; it can be made again")
+    if os.path.isdir(home):         # in the way of a new one with the same name
+        os.makedirs(KEEP + "/unfinished", 0o700, exist_ok=True)
+        os.rename(home, f"{KEEP}/unfinished/{name}-{int(time.time())}")
+    s = without(s, email)
+    for k in ("LastActiveUser", "LastLoggedInRegularUser"):
+        if s.get(k) == email:
+            del s[k]
+    if s.get("owner", {}).get("account", {}).get("account") == email:
+        del s["owner"]
+    return s
+
+
+def account():
+    try:
+        with open(SETTINGS) as f:
+            s = json.load(f)
+    except (OSError, ValueError):
+        return          # Chrome deals with a damaged one itself
+    if not any(k in s for k in UNFINISHED):
+        return
+    found = [v for k in UNFINISHED if (v := s.pop(k, None))]
+    for v in found:
+        try:
+            s = one_account(s, v if isinstance(v, str) else v["email"])
+        except Exception as err:    # whatever happens, Chrome mustn't see the note: it would ask for an erase, be refused, and restart the computer, forever
+            say(f"safe-start: {err!r}")
+    if not s.get("LoggedInUsers"):      # back to the first page
+        for k in ("OobeComplete", "OobeScreenPending", "DeviceRegistered"):
+            s.pop(k, None)
+        if os.path.exists("/home/chronos/.oobe_completed"):
+            os.remove("/home/chronos/.oobe_completed")
+    st = os.stat(SETTINGS)
+    with open(SETTINGS + ".foxbat", "w") as f:
+        os.fchown(f.fileno(), st.st_uid, st.st_gid)
+        os.fchmod(f.fileno(), st.st_mode & 0o777)
+        json.dump(s, f)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(SETTINGS + ".foxbat", SETTINGS)
+
+
+for step in var, chip, owner, account:
+    try:
+        step()
+    except Exception as err:        # one problem mustn't keep the others from being dealt with, or the desktop from starting
+        say(f"safe-start: {step.__name__}: {err!r}")

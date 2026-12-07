@@ -1,0 +1,28 @@
+#!/bin/bash
+# In place of ChromiumOS's clobber-state, which erases the computer. Its start-up runs that when it can't open a partition.
+# Starts the computer again instead, which repairs the partition (see before-startup). If that doesn't help, says so and gives a shell.
+#   no-powerwash --shell      don't start again first
+export PATH=/usr/bin:/usr/sbin:/bin:/sbin HOME=/root TERM=linux
+if [ "${0##*/}" = agetty ]; then
+	printf '\033[2J\033[H\n  Foxbat can'\''t open the part of the disk with your accounts.\n  Nothing has been erased.\n\n'
+	printf '  Try again:             reboot -f\n  What start-up said:    dmesg | tail -50\n\n'
+	exec bash --norc -i
+fi
+if [ "${UPSTART_JOB:-}" != startup ]; then echo "Foxbat doesn't powerwash. Nothing was erased." >&2; exit 1; fi
+tries=/usr/foxbat/start-tries s=/mnt/stateful_partition
+if [ "${1:-}" != --shell ]; then
+	echo "foxbat: start-up wanted to erase this computer ($*); it won't be" > /dev/kmsg
+	rm -rf $s/factory_install_reset
+	n=$(($(cat $tries 2>/dev/null || echo 0) + 1)); mkdir -p /usr/foxbat; echo $n > $tries
+	echo "$(date -u '+%F %T') $*" >> /usr/foxbat/start-problems
+	sync
+	if [ $n -lt 3 ]; then umount $s 2>/dev/null; reboot -f; sleep 30; fi
+fi
+rm -f $tries; sync          # restarting from here tries everything again
+# frecon draws the screen. It only takes typing for its own terminals, and starts agetty in those.
+mount --bind /usr/libexec/foxbat/no-powerwash /usr/bin/agetty
+for _ in 1 2 3 4 5 6 7 8 9 10; do [ ! -e /run/frecon/vt0 ] || break; sleep .5; done
+[ -e /run/frecon/vt0 ] || frecon --daemon --clear 0xff12223c --enable-osc --enable-vts --pre-create-vts >/dev/null 2>&1
+sleep 2; pkill -x agetty; sleep 1
+printf '\033]switchvt:1\a' > /run/frecon/vt0
+while :; do sleep 1000; done

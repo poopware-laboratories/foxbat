@@ -1,0 +1,4 @@
+# Repairs the disk and keeps ChromiumOS's start-up from erasing anything. Whatever goes wrong there, the computer still has to start.
+pre-start script
+  /usr/libexec/foxbat/before-startup || true
+end script
