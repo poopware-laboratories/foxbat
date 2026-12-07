@@ -42,7 +42,7 @@ Foxbat is a free operating system for your computer. It looks and works like Chr
 > [!WARNING]
 > Foxbat is new, and **installing it erases the whole disk you choose**. Use a spare computer or a virtual machine.
 
-1. **[Download](https://github.com/poopware-laboratories/foxbat/releases)** the file for your computer: `x86_64` for most PCs, `aarch64` for ARM. If yours isn't there yet, it's coming.
+1. **[Download](https://github.com/poopware-laboratories/foxbat/releases)** the file for your computer: `x86_64` for most PCs, `aarch64` for ARM.
 2. **Copy it to a USB stick** with [balenaEtcher](https://etcher.balena.io).
 3. **Turn off Secure Boot** in your computer's start-up settings, then start from the USB stick.
 4. **Follow the installer.** Pick a disk and wait a few minutes.
