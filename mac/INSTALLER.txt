@@ -1,0 +1,7 @@
+Foxbat Installer is a changed version of Gravity Linux's installer:
+https://github.com/GravityLinux/installer, (C) the Gravity Linux and Asahi Linux contributors, GPL-2.0-only.
+
+Foxbat's changes: its name, logo and colours, where it gets the system from, and that it doesn't update itself.
+They're in https://github.com/poopware-laboratories/foxbat, scripts/change-mac-installer.py.
+
+It isn't made or supported by Gravity Linux. Please report problems to Foxbat, not to them.
