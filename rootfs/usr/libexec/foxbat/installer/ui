@@ -2,7 +2,7 @@
 """The graphical installer. The work is done by `install`, next to this file."""
 import json, os, subprocess, sys, threading
 import gi
-gi.require_version("Gtk", "3.0")
+gi.require_version("Gtk", "3.0"); gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, Pango
 
 HERE = os.path.dirname(os.path.realpath(__file__))

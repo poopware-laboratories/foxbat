@@ -29,6 +29,12 @@ if [ -n "${DROP:-}" ]; then
 	umount -l $R/var/{db/pkg,lib/portage,db/repos} $R/{dev,proc}
 	rm -rf $R/usr/foxbat/tmp/* $R/var/{log,tmp,cache}/*
 fi
+# GitHub takes files up to 2 GB. Without what few people need, and Portage can get again:
+if [ "$from" != / ]; then
+	rm -rf $R/usr/lib/go $R/usr/foxbat/var/db/pkg/dev-lang/go-* $R/opt/rust-bin-* $R/usr/foxbat/var/db/pkg/dev-lang/rust-bin-* $R/usr/share/doc/* $R/usr/share/sgml $R/usr/lib64/libQt6*.a
+	sed -i '/^dev-lang\/rust/d' $R/usr/foxbat/var/lib/portage/world
+	(cd $R/usr/lib/firmware && rm -rf nvidia intel/vpu intel/ipu intel/ish qcom qca/*.old mediatek/mt8* mediatek/mt798[168]* mediatek/mt799* mediatek/vpu* mediatek/sof* ath11k/{IPQ,QCN}* ath12k/{IPQ,QCN}* ath10k/QCA{99X0,9984,9888,4019}* mrvl liquidio dpaa2 ueagle-atm s5p* sdw* cnm ivsc amphion nxp airoha inside-secure powervr tiinit* a300* a[456]30* vsc mtk*)
+fi
 # The kernel's source code goes; Portage should know.
 rm -rf $R/usr/foxbat/var/db/pkg/sys-kernel/gentoo-sources-*; sed -i '/^\(sys-kernel\/gentoo-sources\|games-misc\/cowsay\)/d' $R/usr/foxbat/var/lib/portage/world
 # Nobody signs in to this computer over the network. (Terminals use a local connection.)
@@ -63,7 +69,12 @@ I=$W/iso; rm -rf $I $W/ird; mkdir -p $I/foxbat $W/ird
 mv $W/root.squashfs $I/foxbat/
 cp "$B/vmlinuz" $I/foxbat/
 if [ "$from" = / ]; then gcc -static -O2 -o $W/ird/init $R/usr/src/foxbat/iso-init.c
-else chroot "$from" /usr/bin/env -i PATH=/usr/bin:/usr/sbin gcc -static -O2 -x c -o /dev/stdout - < $R/usr/src/foxbat/iso-init.c > $W/ird/init; fi
+else
+	cp $R/usr/src/foxbat/iso-init.c "$from/usr/foxbat/tmp/"
+	chroot "$from" /usr/bin/env -i PATH=/usr/bin:/usr/sbin TMPDIR=/usr/foxbat/tmp gcc -static -O2 -o /usr/foxbat/tmp/iso-init /usr/foxbat/tmp/iso-init.c
+	mv "$from/usr/foxbat/tmp/iso-init" $W/ird/init; rm "$from/usr/foxbat/tmp/iso-init.c"
+fi
+test -s $W/ird/init
 chmod 755 $W/ird/init
 for m in cdrom/cdrom scsi/sr_mod; do cp $R/lib/modules/$rel/kernel/drivers/$m.ko $W/ird/ 2>/dev/null || true; done        # built in, on x86-64
 mkdir $W/ird/dev; mknod $W/ird/dev/console c 5 1
