@@ -21,6 +21,14 @@ rm -f $R/etc/sudoers.d/*test* $R/etc/init/*.conf.new
 find $R/usr $R/etc -xdev -name '._*' -type f -delete
 sed -i '/^--\(ignore-certificate-errors-spki-list\|remote-debugging\|load-extension\)/d' $R/etc/chrome_dev.conf
 mkdir -p $R/root/.config $R/usr/local $R/mnt/stateful_partition $R/mnt/target $R/boot/efi $R/usr/foxbat/tmp $R/var/{log,tmp,cache,spool}; chmod 1777 $R/usr/foxbat/tmp $R/var/tmp
+# Packages that only building needed
+if [ -n "${DROP:-}" ]; then
+	for d in proc dev; do mount --rbind /$d $R/$d; mount --make-rslave $R/$d; done
+	for d in db/pkg lib/portage db/repos; do mkdir -p $R/var/$d; mount --bind $R/usr/foxbat/var/$d $R/var/$d; done
+	chroot $R /usr/bin/env -i PATH=/usr/bin:/usr/sbin HOME=/root PORTAGE_TMPDIR=/usr/foxbat/tmp FEATURES="-sandbox -usersandbox -preserve-libs" CLEAN_DELAY=0 emerge --color=n -q --rage-clean $DROP
+	umount -l $R/var/{db/pkg,lib/portage,db/repos} $R/{dev,proc}
+	rm -rf $R/usr/foxbat/tmp/* $R/var/{log,tmp,cache}/*
+fi
 # The kernel's source code goes; Portage should know.
 rm -rf $R/usr/foxbat/var/db/pkg/sys-kernel/gentoo-sources-*; sed -i '/^\(sys-kernel\/gentoo-sources\|games-misc\/cowsay\)/d' $R/usr/foxbat/var/lib/portage/world
 # Nobody signs in to this computer over the network. (Terminals use a local connection.)
@@ -40,8 +48,9 @@ case "$(file -bL "$R/usr/bin/bash")" in
 	*x86-64*) target=x86_64-efi efi=BOOTX64.EFI args="console=tty1" safe=" $(grep -o 'modprobe.blacklist=[^"]*' $R/usr/libexec/foxbat/installer/install)" ;;
 	*) target=arm64-efi efi=BOOTAA64.EFI args="console=ttyAMA0,115200 console=tty1 arm64.nopauth" safe='' ;;
 esac
+grub=$(dirname "$(ls $R/usr/lib*/grub/$target/moddep.lst)")
 mods="part_gpt part_msdos fat ext2 normal linux configfile echo test search search_label all_video efi_gop gfxterm font ls cat reboot halt sleep true loadenv"
-grub-mkimage -O $target -d $R/usr/lib/grub/$target -p /foxbat -o "$B/$efi" $mods
+grub-mkimage -O $target -d "$grub" -p /foxbat -o "$B/$efi" $mods
 echo "== compressing"
 rm -f $W/root.squashfs
 # SELinux labels are dropped: they are not right yet, and Foxbat does not enforce them.
@@ -68,7 +77,7 @@ entry() { printf 'menuentry "%s" {\n\tlinux /foxbat/vmlinuz %s enforcing=0\n\tin
 } > $I/foxbat/grub.cfg
 printf 'search --no-floppy --file /foxbat/root.squashfs --set=root\nset prefix=($root)/foxbat\n' > $W/early.cfg
 rm -f $W/esp.img; truncate -s 16M $W/esp.img; mkfs.vfat -n FOXBAT-EFI $W/esp.img >/dev/null
-grub-mkimage -O $target -d $R/usr/lib/grub/$target -p /foxbat -c $W/early.cfg -o $W/$efi $mods iso9660
+grub-mkimage -O $target -d "$grub" -p /foxbat -c $W/early.cfg -o $W/$efi $mods iso9660
 mkdir -p $W/esp; mount -o loop $W/esp.img $W/esp; mkdir -p $W/esp/EFI/BOOT; cp $W/$efi $W/esp/EFI/BOOT/; umount $W/esp
 xorriso -as mkisofs -quiet -o $W/foxbat.iso -V FOXBAT -R -J -iso-level 3 -partition_offset 16 \
 	-append_partition 2 C12A7328-F81F-11D2-BA4B-00A0C93EC93B $W/esp.img -appended_part_as_gpt \

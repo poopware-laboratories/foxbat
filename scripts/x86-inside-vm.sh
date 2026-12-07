@@ -10,7 +10,7 @@
 set -euo pipefail
 readonly X=/usr/foxbat/x86 R=/usr/foxbat/x86/root
 V="db/pkg db/repos cache/distfiles cache/binpkgs cache/binhost cache/edb lib/portage lib/gentoo lib/flatpak"
-in_() { chroot $R /usr/bin/env -i HOME=/root TERM=dumb PATH=/usr/bin:/usr/sbin LANG=C.UTF-8 /bin/bash -c "source /etc/profile; export FEATURES='-sandbox -usersandbox -userpriv -userfetch -collision-protect -protect-owned' EMERGE_DEFAULT_OPTS= NOCOLOR=true; $*"; }
+in_() { chroot $R /usr/bin/env -i HOME=/root TERM=dumb PATH=/usr/bin:/usr/sbin LANG=C.UTF-8 /bin/bash -c "source /etc/profile; export FEATURES='-sandbox -usersandbox -userpriv -userfetch -collision-protect -protect-owned -xattr -merge-wait' EMERGE_DEFAULT_OPTS= NOCOLOR=true; $*"; }
 get() { in_ emerge --color=n --getbinpkg --jobs=6 --autounmask=y --autounmask-continue=y --autounmask-use=y --backtrack=50 "$@"; }
 
 hold() {
@@ -59,7 +59,7 @@ base() {
 
 packages() {
 	hold
-	get --update --deep --newuse $(grep -vE "chromiumos|cowsay|gentoo-sources|poopterm|waydroid|sommelier|pahole|dev-lang/rust$" /var/lib/portage/world) sys-boot/grub dev-python/pillow gnome-base/librsvg dev-libs/libisoburn sys-kernel/linux-firmware
+	get --update --deep --newuse --keep-going $(grep -vE "chromiumos|cowsay|xeyes|media-libs/mesa|gentoo-sources|poopterm|waydroid|sommelier|pahole|dev-lang/rust$" /var/lib/portage/world) sys-boot/grub dev-python/pillow gnome-base/librsvg dev-libs/libisoburn sys-kernel/linux-firmware
 	get --oneshot --usepkg-exclude=sys-libs/glibc --getbinpkg-exclude=sys-libs/glibc sys-libs/glibc        # with Foxbat's patch
 	get dev-lang/rust-bin gui-wm/sommelier app-containers/waydroid x11-terms/poopterm
 }
