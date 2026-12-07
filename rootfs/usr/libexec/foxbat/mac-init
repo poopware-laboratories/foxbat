@@ -41,15 +41,26 @@ SectionDevice."Headphone".0 {
 }
 C
 fi
+# The partition for accounts, by its ID, for when it's too damaged to be recognized. "new" is one that isn't finished: it can be made again.
+accounts=/etc/foxbat/accounts
+note() { mkdir -p /etc/foxbat; echo "$1" > $accounts.tmp && sync -f $accounts.tmp && mv $accounts.tmp $accounts && sync -f /etc/foxbat; }
+make() { say "making room for accounts"; note "new $2" && mkfs.ext4 -qF -m 0 -O encrypt -L STATE "/dev/$1" && sync && note "$2" && state=$1; }
 number() { cat "/sys/class/block/$1/partition"; }
 me=$(basename "$(readlink -f "/sys/dev/block/$(stat -c %Hd:%Ld /)")")
 state='' oem='' esp=''
 for p in "$(dirname "$(readlink -f "/sys/class/block/$me")")"/*/partition; do
 	p=$(basename "$(dirname "$p")")
 	[ "$p" = "$me" ] && continue
+	id=$(blkid -p -o value -s PART_ENTRY_UUID "/dev/$p" 2>/dev/null)
+	if [ -n "$id" ]; then
+		case "$(cat $accounts 2>/dev/null)" in
+			"new $id") make "$p" "$id"; continue ;;
+			"$id") state=$p; continue ;;
+		esac
+	fi
 	case "$(blkid -p -o value -s TYPE "/dev/$p" 2>/dev/null):$(blkid -p -o value -s LABEL "/dev/$p" 2>/dev/null)" in
-		ext4:FOXBAT-NEW) say "making room for accounts"; mkfs.ext4 -qF -m 0 -O encrypt -L STATE "/dev/$p" && state=$p ;;
-		ext4:STATE) state=$p ;;
+		ext4:FOXBAT-NEW) [ -z "$id" ] || [ -e $accounts ] || make "$p" "$id" ;;
+		ext4:STATE) if [ -n "$id" ] && [ ! -e $accounts ]; then state=$p; note "$id"; fi ;;
 		ext4:OEM) oem=$p ;;
 		vfat:*) if [ -z "$esp" ]; then
 				mkdir -p /run/esp

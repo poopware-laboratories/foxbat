@@ -16,12 +16,20 @@ me=$(readlink -f "/sys/dev/block/$(stat -c %Hd:%Ld /)") state=''
 for p in "${me%/*}"/*/partition; do
 	p=/dev/$(basename "${p%/partition}")
 	# Never by number: on a Mac, the same disk has macOS on it.
+	if [ -s /etc/foxbat/accounts ]; then            # a Mac: see mac-init
+		if [ "$(blkid -p -o value -s PART_ENTRY_UUID "$p" 2>/dev/null)" = "$(cat /etc/foxbat/accounts)" ]; then state=$p; break; fi
+		continue
+	fi
 	case "$(blkid -p -o value -s TYPE "$p" 2>/dev/null):$(blkid -p -o value -s LABEL "$p" 2>/dev/null)" in
 		ext4:STATE) state=$p; break ;;
 		:) if grep -qx PARTNAME=STATE "/sys/class/block/${p#/dev/}/uevent"; then state=$p; fi ;;     # so damaged that it isn't recognized
 	esac
 done
-[ -n "$state" ] || exit 0
+if [ -z "$state" ]; then
+	# ChromiumOS would try whatever has that number. On a Mac, that can be Apple's.
+	if [ -e /etc/foxbat/accounts ] || grep -q foxbat/mac-init /proc/cmdline; then say "the partition for accounts is missing"; exec /usr/libexec/foxbat/no-powerwash --shell; fi
+	exit 0
+fi
 repair "$state"
 m=/run/foxbat-state; mkdir -p $m
 mount -t ext4 -o nosuid,nodev,noexec "$state" $m || exit 0
