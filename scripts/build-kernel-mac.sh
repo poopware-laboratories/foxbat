@@ -1,22 +1,28 @@
 #!/bin/bash
-# Runs inside Foxbat. Builds Foxbat's kernel for Macs from Gravity Linux's source, with what ChromiumOS needs.
+# Runs on ARM Linux (GitHub does it: .github/workflows/mac.yml). Builds Foxbat's kernel for Macs from Gravity Linux's source, with what ChromiumOS needs.
 # 16 KB pages, as Apple's chips need; Chrome gets 4 KB ones (P3S). Everything needed to start is built in: there is no initramfs.
-# Left out for now: the graphics chip and other drivers written in Rust, and the speakers, which need protecting from too much power.
-# Output: /boot/vmlinuz-RELEASE, /boot/j713-RELEASE.dtb, /lib/modules/RELEASE
+# The graphics chip's driver is a module, so that a Mac it doesn't work on can start without it (module_blacklist=gravity).
+# The kernel keeps the speakers silent unless beatdropd is there to protect them: see mac-sound.
+# Left out for now: Apple's display driver, as it has no mouse pointer that ChromiumOS can use.
+# Parts are written in Rust: needs bindgen, clang, and Rust's library source (RUST_LIB_SRC, if rustc doesn't come with it).
+# Output: $DEST/boot/vmlinuz-RELEASE, $DEST/boot/j713-RELEASE.dtb, $DEST/lib/modules/RELEASE
 set -euo pipefail
-ref=${1:-c7e7b86aed0c4c052851e5c3b2c02088c0602f02}
-src=/usr/foxbat/src/gravity out=/usr/foxbat/tmp/kernel-mac
-if [ "$(cat $src/.foxbat-ref 2>/dev/null)" != "$ref" ] && [ ! -e $src/Makefile ]; then
-	mkdir -p $src; curl -fsSL "https://codeload.github.com/GravityLinux/linux/tar.gz/$ref" | tar xz --strip-components=1 -C $src
+here=$(cd "$(dirname "$0")/.." && pwd) dest=${DEST:-}
+ref=${1:-a00279d75c4448318965d13a3e123a81f4651698}
+# bindgen needs to be told where clang is.
+export LIBCLANG_PATH=${LIBCLANG_PATH:-$(ls -d /usr/lib/llvm/*/lib64/libclang.so 2>/dev/null | sort -V | tail -1 | xargs -r dirname)}
+src=${GRAVITY_SRC:-/usr/foxbat/src/gravity} out=${KERNEL_OUT:-/usr/foxbat/tmp/kernel-mac}
+if [ "$(cat $src/.foxbat-ref 2>/dev/null)" != "$ref" ]; then
+	rm -rf $src; mkdir -p $src; curl -fsSL "https://codeload.github.com/GravityLinux/linux/tar.gz/$ref" | tar xz --strip-components=1 -C $src
 fi
 echo "$ref" > $src/.foxbat-ref
 mkdir -p $out; cd $src
-cp /boot/config-7.3.7-gentoo-foxbat-16k $out/.config
+cp "$here/scripts/kernel-mac.config" $out/.config
 c() { scripts/config --file $out/.config "$@"; }
 each() { local how=$1 o; shift; for o; do c "$how" "$o"; done; }
 c --set-str LOCALVERSION -foxbat-mac -d LOCALVERSION_AUTO -e EXPERT
 each -e ARCH_APPLE ARM64_16K_PAGES ARM64_VA_BITS_47 ARM64_PER_PROCESS_PAGE_SIZE PM OF IOMMU_SUPPORT
-each -d ARM64_VA_BITS_48 ARM64_VA_BITS_52 COMPAT RUST SND_SOC DRM_APPLE DRM_ADP DRM_VKMS
+each -d ARM64_VA_BITS_48 ARM64_VA_BITS_52 COMPAT MODVERSIONS RANDSTRUCT_FULL RANDSTRUCT_PERFORMANCE DRM_APPLE DRM_ADP DRM_VKMS
 # Gravity's platform options
 each -e APPLE_SART BLK_DEV_NVME NVME_CORE NVME_APPLE APPLE_DART APPLE_DOCKCHANNEL APPLE_MAILBOX APPLE_PMGR_MISC APPLE_RTKIT APPLE_RTKIT_HELPER APPLE_PMGR_PWRSTATE APPLE_AIC \
 	APPLE_ADMAC APPLE_SIO APPLE_WATCHDOG WATCHDOG ARM_APPLE_M4_CPUIDLE ARM_APPLE_CPUIDLE ARM_APPLE_SOC_CPUFREQ COMMON_CLK_APPLE_NCO GPIO_MACSMC I2C_APPLE SPI SPI_APPLE SPMI SPMI_APPLE NVMEM_APPLE_SPMI NVMEM_APPLE_EFUSES \
@@ -31,6 +37,12 @@ each -e NET_VENDOR_BROADCOM NET_VENDOR_AQUANTIA
 each -e WLAN WIRELESS
 each -m CFG80211 MAC80211 BRCMFMAC BT BT_HCIBCM4377 BT_HCIMT793B CENTAURI USB_USBNET USB_NET_AX88179_178A USB_RTL8152 USB_NET_CDCETHER USB_NET_CDC_NCM
 each -e WLAN_VENDOR_BROADCOM BRCMFMAC_PCIE BT_BRCMEXT RFKILL
+# Sound: speakers, headphones and microphones. ALOOP carries ChromiumOS's sound to beatdropd.
+each -e SND SND_SOC SND_SOC_APPLE_SPEAKER_SAFETY SND_SOC_APPLE_MCA SND_DMAENGINE_PCM IIO
+each -m SND_SOC_APPLE_MACAUDIO SND_SOC_APPLE_AOP_AUDIO APPLE_AOP SND_SOC_TAS2764 SND_SOC_TAS2770 SND_SOC_CS42L83 SND_SOC_CS42L84 SND_ALOOP
+# Graphics
+each -e RANDSTRUCT_NONE RUST IOMMU_IO_PGTABLE_APPLE_UAT APPLE_PMP_REPORT DMA_SHARED_BUFFER SYNC_FILE
+c -m DRM_GRAVITY
 # ChromiumOS knows how to draw on a fixed list of displays. This one, the firmware's, works the same way as one it knows.
 sed -i 's/^#define DRIVER_NAME\t"simpledrm"/#define DRIVER_NAME\t"vkms"/' drivers/gpu/drm/sysfb/simpledrm.c
 # It also needs to take pictures with transparency, as Chrome's are, and ignore the transparency.
@@ -44,7 +56,7 @@ if "foxbat" not in s:
     open(f, "w").write(s)
 P
 # And a mouse cursor, which these screens don't have. A screen whose size in mm is known is a laptop's own, so Chrome makes things the right size.
-cp /usr/src/foxbat/simpledrm-cursor.h drivers/gpu/drm/sysfb/foxbat-cursor.h
+cp "$here/rootfs/usr/src/foxbat/simpledrm-cursor.h" drivers/gpu/drm/sysfb/foxbat-cursor.h
 python3 - <<'P'
 f = "drivers/gpu/drm/sysfb/simpledrm.c"; s = open(f).read()
 if "foxbat" not in s:
@@ -58,14 +70,17 @@ if "foxbat" not in s:
     open(f, "w").write(s)
 P
 make -s O=$out olddefconfig
-for o in ARCH_APPLE ARM64_PER_PROCESS_PAGE_SIZE ARM64_16K_PAGES NVME_APPLE APPLE_DART HID_DOCKCHANNEL SPI_HID_APPLE_OF TIGON3 PCIE_APPLE USB_DWC3_APPLE DRM_SIMPLEDRM BRCMFMAC MFD_MACSMC EXT4_FS DM_CRYPT VFAT_FS PINCTRL_APPLE_GPIO APPLE_PMGR_PWRSTATE SPMI_APPLE PHY_APPLE_ATC VIRTIO_BLK; do
-	grep -q "^CONFIG_$o=[ym]" $out/.config || echo "NOT SET: $o"
+for o in ARCH_APPLE ARM64_PER_PROCESS_PAGE_SIZE ARM64_16K_PAGES NVME_APPLE APPLE_DART HID_DOCKCHANNEL SPI_HID_APPLE_OF TIGON3 PCIE_APPLE USB_DWC3_APPLE DRM_SIMPLEDRM BRCMFMAC MFD_MACSMC EXT4_FS DM_CRYPT VFAT_FS PINCTRL_APPLE_GPIO APPLE_PMGR_PWRSTATE SPMI_APPLE PHY_APPLE_ATC VIRTIO_BLK RUST DRM_GRAVITY SND_SOC_APPLE_SPEAKER_SAFETY SND_SOC_APPLE_MACAUDIO SND_SOC_APPLE_AOP_AUDIO SND_SOC_CS42L84 SND_ALOOP; do
+	grep -q "^CONFIG_$o=[ym]" $out/.config || { echo "NOT SET: $o"; bad=1; }
 done
+[ -z "${bad:-}" ] || exit 1
 [ "${2:-}" = check ] && exit
-make -s O=$out -j"$(nproc)" Image modules apple/t8132-j713.dtb 2>&1 | { grep -vE "^\.config|warning: symbol" || true; } | tail -40
+make -s O=$out -j"$(nproc)" Image modules apple/t8132-j713.dtb > $out/log 2>&1 || { grep -nE "error|Error" $out/log | head -40; tail -30 $out/log; exit 1; }
 rel=$(make -s O=$out kernelrelease)
-make -s O=$out INSTALL_MOD_PATH=/ modules_install
-cp $out/arch/arm64/boot/Image /boot/vmlinuz-$rel; cp $out/.config /boot/config-$rel
-cp $out/arch/arm64/boot/dts/apple/t8132-j713.dtb /boot/j713-$rel.dtb
+mkdir -p "$dest/boot"
+make -s O=$out INSTALL_MOD_PATH="$dest/" INSTALL_MOD_STRIP=1 modules_install
+rm -f "$dest/lib/modules/$rel"/{build,source}
+cp $out/arch/arm64/boot/Image "$dest/boot/vmlinuz-$rel"; cp $out/.config "$dest/boot/config-$rel"
+cp $out/arch/arm64/boot/dts/apple/t8132-j713.dtb "$dest/boot/j713-$rel.dtb"
 [ -n "${KEEP:-}" ] || rm -rf $out
-ls -lh /boot/*$rel*; du -sh /lib/modules/$rel
+ls -lh "$dest"/boot/*$rel*; du -sh "$dest/lib/modules/$rel"

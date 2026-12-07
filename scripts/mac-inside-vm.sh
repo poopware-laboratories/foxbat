@@ -7,7 +7,7 @@ test -s $W/root.squashfs
 umount -l $W/sq $M/mnt 2>/dev/null || true
 rm -rf $M; mkdir -p $M/{mnt,esp/EFI/BOOT,esp/foxbat} $W/sq
 mount -o ro,loop $W/root.squashfs $W/sq
-trap 'umount -l $M/mnt $W/sq 2>/dev/null || true' EXIT
+trap 'umount -Rl $M/mnt 2>/dev/null; umount -l $W/sq 2>/dev/null || true' EXIT
 echo "== system"
 used=$(du -sxm --apparent-size $W/sq | cut -f1); inodes=$(find $W/sq -xdev | wc -l)
 truncate -s $(( used + inodes / 256 + 1400 ))M $M/root.img
@@ -24,10 +24,40 @@ sys.dont_write_bytecode = True
 l = importlib.machinery.SourceFileLoader("install", "/usr/libexec/foxbat/installer/install"); m = importlib.util.module_from_spec(importlib.util.spec_from_loader("install", l)); l.exec_module(m)
 m.TARGET = os.environ["TARGET"]; m.choose_apps("ready")
 P
-sed -i 's/^MAKEOPTS=.*/MAKEOPTS="-j8"/' $R/etc/portage/make.conf
+echo "== graphics"
+# Mesa that can use the graphics chips of Macs, from build-mesa-mac.sh. Portage keeps it, as Gentoo's can't.
+P=/usr/foxbat/tmp/mesa-mac
+test -n "$(ls $P/media-libs/mesa/*.gpkg.tar)"
+for d in db/pkg db/repos cache/binpkgs cache/edb lib/portage lib/gentoo; do mkdir -p $R/var/$d $R/usr/foxbat/var/$d; mount --bind $R/usr/foxbat/var/$d $R/var/$d; done
+for d in dev proc; do mount --rbind /$d $R/$d; mount --make-rslave $R/$d; done
+mkdir -p $R/mnt/mesa; mount --bind $P $R/mnt/mesa
+echo 'media-libs/mesa::foxbat **' > $R/etc/portage/package.accept_keywords/mesa-mac
+mkdir -p $R/etc/portage/package.mask; echo 'media-libs/mesa::gentoo' > $R/etc/portage/package.mask/mesa-mac
+cp $P/package.use $R/etc/portage/package.use/mesa-mac
+chroot $R /usr/bin/env -i PATH=/usr/bin:/usr/sbin:/bin:/sbin HOME=/root PKGDIR=/mnt/mesa PORTAGE_TMPDIR=/usr/foxbat/tmp FEATURES="-sandbox -usersandbox -pid-sandbox -network-sandbox -ipc-sandbox" emerge --color=n --oneshot --nodeps --usepkgonly --getbinpkg=n media-libs/vulkan-loader "media-libs/mesa::foxbat"
+umount $R/mnt/mesa; rmdir $R/mnt/mesa
+for d in db/pkg db/repos cache/binpkgs cache/edb lib/portage lib/gentoo; do umount $R/var/$d; done
+umount -l $R/dev $R/proc
+rm -rf $R/var/{cache,lib,db,tmp}/* $R/usr/foxbat/tmp/portage
+# Chrome and the boot screen need ChromiumOS's libgbm, and installing Mesa put its own there.
+ln -sfn libminigbm.so.1.0.0 $R/usr/lib64/libgbm.so.1; ln -sfn ../libminigbm.so.1.0.0 $R/usr/lib64/chromeos/libgbm.so.1
+test -e $R/usr/lib64/libgbm.so.1; test -e $R/usr/lib64/chromeos/libgbm.so.1
+# Chrome with that Mesa: see mac-graphics.
+mkdir -p $R/usr/lib64/chromeos-gpu
+for l in libEGL.so.1 libGLESv2.so.2 libdrm.so.2; do t=$(chroot $R readlink -f /usr/lib64/$l); test -e "$R$t"; ln -sfn "$t" $R/usr/lib64/chromeos-gpu/$l; done
+missing=$(for l in $R/usr/lib64/{libEGL_mesa,libgallium,libvulkan_gravity,libvulkan_asahi,libvulkan}*.so*; do chroot $R ldd "${l#"$R"}"; done | grep 'not found' || true)
+[ -z "$missing" ] || { echo "$missing"; exit 1; }
+gcc -O2 -Wall -Wl,-z,max-page-size=65536 -o $R/usr/libexec/foxbat/gpu-test $R/usr/src/foxbat/gpu-test.c
+test -x $R/usr/libexec/foxbat/mac-graphics; ls $R/lib/modules/$rel/kernel/drivers/gpu/drm/gravity/gravity.ko* >/dev/null
+echo "== sound"
+X=/usr/foxbat/tmp/extra
+install -m 755 $X/beatdropd $R/usr/libexec/foxbat/beatdropd; chroot $R /usr/libexec/foxbat/beatdropd --help >/dev/null 2>&1
+mkdir -p $R/usr/share/foxbat/mac; cp -r $X/share/. $R/usr/share/foxbat/mac/; chown -R 0:0 $R/usr/share/foxbat/mac $R/usr/libexec/foxbat/beatdropd
+ls $R/lib/modules/$rel/kernel/sound/drivers/snd-aloop.ko* $R/lib/modules/$rel/kernel/sound/soc/apple/ >/dev/null
+echo "== other"
 files=$(for f in $R/usr/bin/cras $R/usr/bin/cras_test_client $R/usr/lib64/libcras.so* $R/usr/lib64/alsa-lib/*cras*; do [ -f "$f" ] && [ ! -L "$f" ] && echo "$f"; done)
 /usr/libexec/foxbat/any-page-size $files
-test -x $R/usr/libexec/foxbat/pages-4k; test -x $R/usr/libexec/foxbat/mac-init; test -x $R/usr/libexec/foxbat/mac-profile; rm -f $R/etc/foxbat/mac; grep -q pages-4k $R/etc/init/ui.override
+test -x $R/usr/libexec/foxbat/pages-4k; test -x $R/usr/libexec/foxbat/mac-init; test -x $R/usr/libexec/foxbat/mac-profile; rm -f $R/etc/foxbat/{mac,device}; grep -q pages-4k $R/etc/init/ui.override
 df -h $R | tail -n 1
 umount $R; umount $W/sq; rm $W/root.squashfs
 e2fsck -fy $M/root.img >/dev/null || [ $? -le 1 ]
@@ -51,6 +81,9 @@ function start {
 }
 menuentry "Foxbat" {
 	start
+}
+menuentry "Foxbat, without the graphics chip" {
+	start "module_blacklist=gravity foxbat.graphics=off"
 }
 menuentry "Foxbat, showing what happens while it starts" {
 	start "loglevel=7 ignore_loglevel"

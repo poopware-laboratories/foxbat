@@ -1,0 +1,98 @@
+name: Mac
+# Makes Foxbat for Macs, and its installer. Find them at the bottom of the run's page.
+on:
+  workflow_dispatch:
+    inputs:
+      from:
+        description: The release to start from (the newest for ARM, if empty)
+permissions:
+  contents: read
+jobs:
+  kernel:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        id: cache
+        with:
+          path: parts
+          key: kernel-${{ hashFiles('scripts/build-kernel-mac.sh', 'scripts/kernel-mac.config', 'rootfs/usr/src/foxbat/simpledrm-cursor.h') }}
+      - name: Build Linux
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -qy gcc-14 flex bison bc libssl-dev libelf-dev dwarves cpio libclang-18-dev clang-18 llvm-18
+          rustup toolchain install 1.99.1 --profile minimal -c rust-src -c rustfmt && rustup default 1.99.1
+          cargo install --locked bindgen-cli@0.73.2
+          sudo ln -sf /usr/bin/gcc-14 /usr/local/bin/gcc
+          export LIBCLANG_PATH=/usr/lib/llvm-18/lib GRAVITY_SRC=$HOME/gravity KERNEL_OUT=$HOME/kernel-out DEST=$PWD/parts
+          bash scripts/build-kernel-mac.sh
+      - uses: actions/upload-artifact@v4
+        with: {name: kernel, path: parts, retention-days: 7}
+  sound:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    env:
+      BEATDROPD: 2f9b2168d99d82b0984ef18d5e91a3df01a91d14
+      SCRIPTS: f14e380e42577db82e2dedfd797445904ea363f2
+    steps:
+      - name: Build what protects the speakers
+        run: |
+          mkdir -p b s extra/share
+          curl -fsSL "https://codeload.github.com/GravityLinux/beatdropd/tar.gz/$BEATDROPD" | tar xz --strip-components=1 -C b
+          # ChromiumOS's sound server sends whole numbers.
+          grep -q '&\[SampleFmt::FloatLe, SampleFmt::S32Le, SampleFmt::S16Le\]' b/src/runtime.rs
+          sed -i 's/&\[SampleFmt::FloatLe, SampleFmt::S32Le, SampleFmt::S16Le\]/\&[SampleFmt::S16Le, SampleFmt::S32Le]/' b/src/runtime.rs
+          rustup toolchain install 1.99.1 --profile minimal && rustup default 1.99.1
+          (cd b && cargo test --locked --release && cargo build --locked --release)
+          cp b/target/release/beatdropd extra/; cp b/LICENSE extra/share/LICENSE.beatdropd
+          curl -fsSL "https://codeload.github.com/GravityLinux/scripts/tar.gz/$SCRIPTS" | tar xz --strip-components=1 -C s
+          cp -r s/gravity_firmware s/gravity-beatdrop-extract extra/share/; cp s/LICENSE extra/share/LICENSE.gravity-scripts
+      - uses: actions/upload-artifact@v4
+        with: {name: sound, path: extra, retention-days: 7}
+  mesa:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        id: cache
+        with:
+          path: mesa
+          key: mesa-${{ hashFiles('scripts/build-mesa-mac.sh', 'overlay/media-libs/mesa/**') }}
+      - uses: ./.github/actions/last
+        if: steps.cache.outputs.cache-hit != 'true'
+        with: {from: "${{ inputs.from }}", arch: aarch64, token: "${{ github.token }}"}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: sudo env WORK=/foxbat bash .github/mac.sh mesa old/last.iso mesa
+      - uses: actions/upload-artifact@v4
+        with: {name: mesa, path: mesa, retention-days: 7}
+  image:
+    needs: [kernel, sound, mesa]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: kernel, path: parts}
+      - uses: actions/download-artifact@v4
+        with: {name: sound, path: parts/extra}
+      - uses: actions/download-artifact@v4
+        with: {name: mesa, path: parts/mesa}
+      - uses: ./.github/actions/last
+        with: {from: "${{ inputs.from }}", arch: aarch64, token: "${{ github.token }}"}
+      - run: |
+          v=$(sed -n 's/^VERSION = "\([^"]*\)".*/\1/p' brand/build.py | head -n 1)
+          mkdir out
+          sudo env WORK=/foxbat bash .github/mac.sh image old/last.iso "out/foxbat-$v-mac.zip" parts
+          cd out && sudo chown "$USER" ./* && sha256sum -- *.zip > "foxbat-$v-mac.zip.sha256"
+      - uses: actions/upload-artifact@v4
+        with: {name: foxbat-mac, path: out, compression-level: 0, retention-days: 7}
+  installer:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash scripts/build-mac-installer.sh
+      - uses: actions/upload-artifact@v4
+        with: {name: foxbat-installer, path: "out/mac/installer/*.zip*", compression-level: 0, retention-days: 7}

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Finds out which Mac this is and sets Foxbat up for it. mac-init runs it at every start, before anything else.
+# Finds out which Mac this is and sets Foxbat up for it. mac-init runs it at every start, before anything else. See also: device
 # Settings already made for this Mac are left alone. Usage: mac-profile [ROOT]    (ROOT is for testing)
 root=${1:-}
 say() { echo "foxbat: $*" | tee /dev/kmsg 2>/dev/null; }
@@ -12,12 +12,11 @@ while read -r b p k m; do [ "$b" = "$board" ] && { project=$p kind=$k model=$m; 
 say "${model:-a Mac without a profile} ($board)"
 mkdir -p "$root/etc/foxbat"
 [ "$(sed -n 's/^BOARD=//p' "$root/etc/foxbat/mac" 2>/dev/null)" = "$board" ] && exit 0
-# Building apps: a job for each core, but not more than there is memory for.
-mem=$(( $(sed -n 's/^MemTotal: *\([0-9]*\).*/\1/p' "$root/proc/meminfo") / 1572864 )) jobs=$(nproc)
-[ "$mem" -lt "$jobs" ] && jobs=$mem; [ "$jobs" -lt 1 ] && jobs=1
-sed -i "s/^MAKEOPTS=.*/MAKEOPTS=\"-j$jobs\"/" "$root/etc/portage/make.conf"
 # ChromiumOS expects a laptop. A desktop Mac has no lid to close.
 lid="$root/usr/share/power_manager/board_specific/use_lid"
 mkdir -p "${lid%/*}"
 if [ "$kind" = desktop ]; then echo 0 > "$lid"; elif [ -n "$kind" ]; then rm -f "$lid"; fi
+# Nobody has tried the speakers of Macs that Asahi supports with Gravity's way to protect them.
+mkdir -p "$root/etc/modprobe.d"
+if [ "$project" = gravity ]; then rm -f "$root/etc/modprobe.d/foxbat-mac.conf"; else echo "blacklist snd_soc_macaudio" > "$root/etc/modprobe.d/foxbat-mac.conf"; fi
 printf 'BOARD=%s\nPROJECT=%s\nKIND=%s\nMODEL="%s"\n' "$board" "$project" "$kind" "$model" > "$root/etc/foxbat/mac"

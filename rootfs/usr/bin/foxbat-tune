@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Looks at this computer and writes the make.conf settings that suit it. Experimental.
+"""Looks at this computer and writes the make.conf settings that suit it. Foxbat runs it the first time it starts on a computer: see /usr/libexec/foxbat/device.
 
   foxbat-tune            show what it found and what it would set
   foxbat-tune apply      set it
@@ -19,7 +19,12 @@ CPU_X86 = {n: n for n in "aes avx avx2 avx512bw avx512cd avx512dq avx512f avx512
 CPU_ARM = {"neon": "asimd", "aes": "aes", "sha1": "sha1", "sha2": "sha2", "crc32": "crc32", "asimddp": "asimddp", "asimdhp": "asimdhp", "asimdfhm": "asimdfhm", "i8mm": "i8mm", "sve": "sve", "sve2": "sve2"}
 ALWAYS_ARM = "edsp thumb vfp vfpv3 vfpv4 vfp-d32 v4 v5 v6 v7 v8 thumb2".split()
 V3 = set("cx16 lahf_lm popcnt pni ssse3 sse4_1 sse4_2 avx avx2 bmi1 bmi2 f16c fma abm movbe xsave".split())
-GPUS = {"0x8086": ("Intel", "intel"), "0x1002": ("AMD", "amdgpu radeonsi"), "0x10de": ("NVIDIA", "nouveau"), "0x1af4": ("a virtual machine's", "virgl"), "0x15ad": ("VMware's", "vmware")}
+GPUS = {"0x8086": ("Intel", "intel"), "0x1002": ("AMD", "amdgpu radeonsi"), "0x10de": ("NVIDIA", "nouveau"), "0x1af4": ("a virtual machine's", "virgl"), "0x15ad": ("VMware's", "vmware"),
+        "apple": ("Apple", "asahi zink")}
+# Macs, by the name of their chip. Which of these names the compiler knows depends on its version, so there are several to try.
+APPLE = {"t8103": 1, "t6000": 1, "t6001": 1, "t6002": 1, "t8112": 2, "t6020": 2, "t6021": 2, "t6022": 2, "t8132": 4, "t6040": 4, "t6041": 4}
+NO_FAN = {"j313", "j413", "j415", "j713", "j715"}        # MacBook Airs get hot and slow down if every core works for long
+LAPTOPS = {"8", "9", "10", "11", "14", "30", "31", "32"}        # what a PC says its case is
 
 
 class Problem(Exception):
@@ -42,7 +47,20 @@ def compiles(flags):
         return p.returncode == 0 and subprocess.run([d + "/t"], capture_output=True).returncode == 0
 
 
-def native():
+def machine():
+    """What kind of computer this is: {"kind": "laptop", "desktop" or "virtual", "board", "chip", "name"}. A Mac has a board, and a chip if it's one that's known."""
+    names = [n.split(",")[1] for n in read("/proc/device-tree/compatible").split("\0") if n.startswith("apple,")]
+    board = next((n for n in names if n[0] == "j"), "")
+    if board:
+        mac = dict(re.findall(r'^(\w+)="?(.*?)"?$', read("/etc/foxbat/mac"), re.M))
+        return {"kind": mac.get("KIND") or "laptop", "board": board, "chip": next((APPLE[n] for n in names if n in APPLE), None), "name": mac.get("MODEL") or f"a Mac ({board})"}
+    dmi = {n: read("/sys/class/dmi/id/" + n).strip() for n in ("sys_vendor", "product_name", "chassis_type")}
+    name = f"{dmi['sys_vendor']} {dmi['product_name']}".strip() or read("/proc/device-tree/model").strip("\0")
+    virtual = re.search(r"QEMU|VMware|VirtualBox|Parallels|Bochs|KVM|Virtual Machine|Apple Virtualization|UTM", name) or (X86 and " hypervisor" in read("/proc/cpuinfo")) or os.path.exists("/sys/firmware/qemu_fw_cfg")
+    return {"kind": "virtual" if virtual else "laptop" if dmi["chassis_type"] in LAPTOPS else "desktop", "board": "", "chip": None, "name": name or "this computer"}
+
+
+def native(chip=None):
     """What the compiler calls this processor, spelled out."""
     p = subprocess.run(["gcc", "-###", "-march=native" if X86 else "-mcpu=native", "-xc", "/dev/null", "-c"], capture_output=True, text=True)
     found = [m for m in re.findall(r'"?-(m(?:arch|cpu|tune)=[\w.+-]+)"?', p.stderr) if "native" not in m]
@@ -52,7 +70,7 @@ def native():
         tries = ["-march=native"] + (["-" + name] if name else [])
     else:
         # Not SME: programs get nothing from it by themselves, and it doesn't always work in virtual machines.
-        tries = []
+        tries = [f"-mcpu=apple-m{n}" for n in range(chip or 0, 0, -1)]
         for m in found:
             v = re.sub(r"\+sme[\w-]*", "", m)
             if v.startswith("mcpu=generic"):
@@ -70,29 +88,37 @@ def look():
     mac = re.search(r'^MODEL="(.*)"', read("/etc/foxbat/mac"), re.M)
     name = re.search(r"^model name\s*:\s*(.*)$", cpu, re.M)
     maker = re.search(r"^CPU implementer\s*:\s*(\S+)", cpu, re.M)
-    gpus = []
+    m = machine()
+    gpus = ["apple"] if m["chip"] else []
     for c in glob.glob("/sys/bus/pci/devices/*/class"):
         if read(c).startswith("0x03"):
             v = read(os.path.dirname(c) + "/vendor").strip()
             if v in GPUS and v not in gpus:
                 gpus.append(v)
     return {"cpu": name[1].strip() if name else mac[1] if mac else "Apple silicon" if maker and maker[1] == "0x61" else "ARM processor", "has": has, "cores": os.cpu_count() or 1,
-            "memory": os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE"), "gpus": gpus, "source": read("/etc/foxbat/apps").strip() == "source"}
+            "memory": os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE"), "gpus": gpus, "source": read("/etc/foxbat/apps").strip() == "source", "machine": m}
 
 
 def settings(c):
     """[(name, value, why)], and whether the faster set of ready-made packages fits."""
     out = []
     # A big compiler job takes about 1.25 GB. Less than one core's worth of memory still has to work.
-    jobs = max(1, min(c["cores"], int(c["memory"] // (1.25 * GIB))))
-    out.append(("MAKEOPTS", f"-j{jobs} -l{c['cores']}", f"{jobs} things at once: {c['cores']} cores, {c['memory'] / GIB:.0f} GB of memory"))
-    flag = native()
+    m = c["machine"]
+    cool = m["board"] in NO_FAN and c["cores"] > 4
+    cores = c["cores"] - 2 if cool else c["cores"]
+    jobs = max(1, min(cores, int(c["memory"] // (1.25 * GIB))))
+    out.append(("MAKEOPTS", f"-j{jobs} -l{cores}", f"{jobs} things at once: {c['cores']} cores{', two of them left alone because there is no fan' if cool else ''}, {c['memory'] / GIB:.0f} GB of memory"))
+    flag = native(m["chip"])
     base = "-O2 -pipe" + (f" {flag}" if flag else "")
     out.append(("COMMON_FLAGS", base, "made for exactly this processor" if flag else "the compiler doesn't know this processor, so nothing special"))
     out += [(n, "${COMMON_FLAGS}", "") for n in ("CFLAGS", "CXXFLAGS", "FCFLAGS", "FFLAGS")]
     if flag and X86:        # elsewhere Rust does not always get "native" right
         out.append(("RUSTFLAGS", "-C target-cpu=native", "the same, for programs in Rust"))
     out.append(("PORTAGE_NICENESS", "19", "building doesn't slow the desktop down"))
+    if m["kind"] == "laptop":
+        out.append(("PORTAGE_SCHEDULING_POLICY", "idle", "building waits for everything else, as this is a laptop"))
+    if m["board"]:
+        out.append(("JEMALLOC_SYS_WITH_LG_PAGE", "14", "Macs have memory pages of 16 KB"))
     if c["source"]:
         want = CPU_X86 if X86 else CPU_ARM
         flags = [k for k, v in want.items() if v in c["has"]] + ([] if X86 else ALWAYS_ARM)
@@ -156,7 +182,7 @@ def report():
     items, v3 = settings(c)
     text = read(CONF)
     was = re.search(re.escape(BEGIN) + r"(?s:(.*?))" + re.escape(END), text)
-    return {"cpu": c["cpu"], "cores": c["cores"], "memory": c["memory"], "gpus": [GPUS[g][0] for g in c["gpus"]], "source": c["source"],
+    return {"machine": c["machine"], "cpu": c["cpu"], "cores": c["cores"], "memory": c["memory"], "gpus": [GPUS[g][0] for g in c["gpus"]], "source": c["source"],
             "settings": [{"name": n, "value": v, "why": w} for n, v, w in items if w] + ([{"name": "Ready-made packages", "value": "x86-64-v3", "why": "faster ones, for newer processors"}] if v3 else []),
             "applied": bool(was), "current": bool(was) and BEGIN + was[1] + END == block(items)}
 
@@ -172,6 +198,8 @@ def main():
     r = report()
     if a:
         return print(json.dumps(r))
+    m = r["machine"]
+    print(f"{m['name']} ({ {'virtual': 'a virtual machine'}.get(m['kind'], m['kind']) })")
     print(f"{r['cpu']}, {r['cores']} cores, {r['memory'] / GIB:.0f} GB of memory" + (f", {', '.join(r['gpus'])} graphics" if r["gpus"] else ""))
     for s in r["settings"]:
         print(f'  {s["name"]}="{s["value"]}"' + f"\n      {s['why']}")

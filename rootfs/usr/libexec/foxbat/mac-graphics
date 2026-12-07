@@ -1,0 +1,35 @@
+#!/bin/bash
+# On a Mac: have Chrome draw with the graphics chip if that works, and with the processor if not. Run before the desktop starts.
+#   mac-graphics              decide
+#   mac-graphics signed-in    somebody could see the desktop, so the decision was right
+# If nobody signs in the first time it's used, the screen may have stayed black, and it's turned off. To try again: rm /etc/foxbat/graphics-off
+# When starting the computer: foxbat.graphics=off doesn't use the chip, foxbat.graphics=any also takes a pretend one, for testing.
+case $(uname -r) in *-foxbat-mac) ;; *) exit 0;; esac
+conf=/etc/chrome_dev.conf trial=/etc/foxbat/graphics-trial good=/etc/foxbat/graphics-good off=/etc/foxbat/graphics-off libs=/usr/lib64/chromeos-gpu
+say() { echo "foxbat: graphics: $*" > /dev/kmsg; }
+[ "${1:-}" = signed-in ] && { [ -e $trial ] && mv $trial $good; exit 0; }
+asked=$(sed -n 's/.*foxbat\.graphics=\([a-z]*\).*/\1/p' /proc/cmdline)
+
+works() {
+	[ "$asked" = off ] && { say "off, as asked"; return 1; }
+	if [ -e $trial ]; then rm -f $trial; touch $off; fi
+	[ -e $off ] && { say "off, because nobody signed in with it"; return 1; }
+	for _ in 1 2 3 4 5 6 7 8 9 10; do compgen -G '/sys/class/drm/renderD*' >/dev/null && break; sleep .5; done
+	# The same way as Chrome: its libraries, and 4 KB memory pages.
+	said=$(LD_LIBRARY_PATH=$libs:/usr/lib64/chromeos timeout -k 2 20 /usr/libexec/foxbat/pages-4k /usr/libexec/foxbat/gpu-test ${asked:+--$asked} 2>/dev/null)
+	result=$?
+	say "$(echo "$said" | paste -sd, -) ($result)"
+	return $result
+}
+
+set_lines() {
+	sed -E -e '/^LD_LIBRARY_PATH=/d' -e '/^--disable-accelerated-2d-canvas$/d' $conf > $conf.new && printf '%s\n' "$@" >> $conf.new || { rm -f $conf.new; return; }
+	cmp -s $conf.new $conf || cat $conf.new > $conf         # in place, to keep its owner and label
+	rm -f $conf.new
+}
+if works; then
+	[ -e $good ] || { touch $trial; sync $trial; }
+	set_lines "LD_LIBRARY_PATH=$libs:/usr/lib64/chromeos"
+else
+	set_lines "LD_LIBRARY_PATH=/usr/lib64/chromeos" --disable-accelerated-2d-canvas
+fi

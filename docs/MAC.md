@@ -1,6 +1,6 @@
 # Foxbat on a Mac
 
-**Experimental, and not yet tried on a Mac.** The M4 kernel starts in QEMU with 16 KB pages, a firmware-only screen and a Mac-like disk. QEMU can't test Apple's keyboard, trackpad, SSD or Wi-Fi.
+**Experimental, and not yet tried on a Mac.** The kernel and package start in QEMU with 16 KB pages, a firmware-only screen and a Mac-like disk. QEMU can't test Apple's keyboard, trackpad, SSD or Wi-Fi.
 
 ## Which Macs
 
@@ -41,9 +41,20 @@ Rebuild it with `scripts/build-kernel-mac.sh` (inside Foxbat), then `scripts/bui
 
 ## Expected to be missing
 
-- Graphics acceleration: the processor draws everything, even on an M1 or M2, where Asahi has a driver
 - Speakers: left out until they can be protected from too much power
 - Probably the camera, Touch ID and external screens
+
+## Graphics
+
+Foxbat has Gravity's driver for the graphics chip, and Gravity's version of Mesa, which draws with it. Both are **untested on a real Mac**.
+
+Before the desktop starts, `mac-graphics` has the chip draw a picture in the screen's memory, and looks whether it's right. If not, the processor draws everything, as it would without the driver. The same happens if the desktop didn't come up the last time. To try again after that:
+
+    sudo rm /etc/foxbat/graphics-off
+
+If the Mac doesn't start at all, hold Esc while it starts and choose **Foxbat, without the graphics chip**.
+
+The picture still goes through the firmware's basic screen, not Apple's display driver, which ChromiumOS can't draw on yet.
 
 ## How it differs from other Foxbats
 

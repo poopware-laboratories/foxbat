@@ -17,7 +17,7 @@ rm -rf $R/usr/foxbat/update $R/vendorfw $R/qemu-arm
 rm -rf $R/usr/foxbat/{log,*.sh,log-*,*.log,config-*,pkgs-before,launch-secret,hangar-secret,wallpaper-tls.*,src,replaced,apps,build,gpu,x86} $R/usr/foxbat/tmp/* $R/etc/skel/{Preferences,crostini.icons}
 rm -rf $R/usr/foxbat/var/cache/{distfiles,binpkgs,binhost,edb}/* $R/usr/foxbat/var/lib/flatpak/* $R/usr/src/linux-* $R/usr/foxbat/waydroid/*
 rm -rf $R/var/{log,tmp,cache,spool}/* $R/tmp/* $R/home/* $R/mnt/stateful_partition/* $R/usr/local/* $R/etc/ssh/ssh_host* $R/etc/machine-id $R/boot/*
-rm -f $R/etc/sudoers.d/*test* $R/etc/init/*.conf.new
+rm -f $R/etc/foxbat/device $R/etc/sudoers.d/*test* $R/etc/init/*.conf.new
 find $R/usr $R/etc -xdev -name '._*' -type f -delete
 sed -i '/^--\(ignore-certificate-errors-spki-list\|remote-debugging\|load-extension\)/d' $R/etc/chrome_dev.conf
 mkdir -p $R/root/.config $R/usr/local $R/mnt/stateful_partition $R/mnt/target $R/boot/efi $R/usr/foxbat/tmp $R/var/{log,tmp,cache,spool}; chmod 1777 $R/usr/foxbat/tmp $R/var/tmp
