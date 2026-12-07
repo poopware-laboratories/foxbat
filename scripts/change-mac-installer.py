@@ -12,7 +12,7 @@ WORDS = [
     ("https://gravitylinux.org/docs/installer-safety", "https://github.com/poopware-laboratories/foxbat/blob/main/docs/MAC.md"),
     ("org.gravitylinux.installer", "com.poopware-laboratories.foxbat.installer"),
     ("Gravity Linux Installer", "Foxbat Installer"), ("Gravity Linux installer", "Foxbat installer"), ("Gravity Installer", "Foxbat Installer"),
-    ("Install Gravity Linux", "Install Foxbat"), ("Gravity Linux", "Foxbat"), ("Gravity.icns", "Foxbat.icns"),
+    ("Install Gravity Linux", "Install Foxbat"), ("Gravity Linux", "Foxbat"), ("Gravity.icns", "Foxbat.icns"), (" from the CDN", ""),
 ]
 
 
@@ -47,7 +47,19 @@ edit("Sources/GravityInstaller/InstallerTheme.swift",
 edit("Sources/GravityInstaller/GravityApp.swift",
      ('"Foxbat runs alongside macOS. You choose which one to start each time you turn on your Mac."',
       '"Foxbat runs alongside macOS. You choose which one to start each time you turn on your Mac. Experimental: back up first. A changed version of Gravity Linux’s installer, not made by them."'),
+     ('Text("gravity")', 'Text("foxbat")'), ('"Partition", "Desktop", "Review"', '"Partition", "Apps", "Review"'),
+     ('"Choose your desktop", "Pick a desktop environment, or go without one."', '"Choose how apps are made", "Both have the same desktop. You can change this later, in the Hangar."'),
      ('"Stay online to download Linux and Apple firmware"', '"Stay online to download Foxbat and Apple firmware"'))
+edit("Sources/GravityCore/Models.swift", ("        let lower = name.lowercased()\n", """        let lower = name.lowercased()
+        if lower.contains("hangar") {
+            return SoftwareDescription(kind: .desktopKDE, title: "Ready-made",
+                summary: "Apps download and open in minutes.", symbolName: "desktopcomputer", isRecommended: true)
+        }
+        if lower.contains("from source") {
+            return SoftwareDescription(kind: .desktopSway, title: "Built from source",
+                summary: "Made for your Mac’s chip. Can take hours.", symbolName: "desktopcomputer")
+        }
+"""))
 # Foxbat's own logo, so nothing from Gravity's artwork.
 with open("scripts/build-app.sh") as f:
     s = f.read()

@@ -1,11 +1,10 @@
 #!/bin/bash
-# Foxbat on a Mac, from the Mac's own Terminal. Experimental: nobody has tried it yet.
+# Foxbat on an M1 or M2 Mac, from the Mac's own Terminal. Experimental: nobody has tried it yet. For an M4, see mac/install.sh.
 #   install-mac.sh             look whether this Mac could run Foxbat. Changes nothing.
 #   install-mac.sh install     install it beside macOS
-# It hands over to Asahi Linux's installer (M1, M2) or Gravity Linux's (M4), with Foxbat as the system to install.
-# Those make room beside macOS and change how the Mac starts. They ask before each step.
-#   FOXBAT_REPO=FOLDER         Foxbat's Mac package, as build-mac-image.sh makes it
-#   GRAVITY_INSTALLER=FILE     Gravity's installer program. M4 only, until Gravity publishes one.
+# It hands over to Asahi Linux's installer, with Foxbat as the system to install.
+# That makes room beside macOS and changes how the Mac starts. It asks before each step.
+#   FOXBAT_REPO=FOLDER         a folder with installer_data-asahi.json and os/, Foxbat's Mac package
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 repo=${FOXBAT_REPO:-$here/out/mac/gravity-repository} macs=$here/rootfs/usr/share/foxbat/macs
@@ -19,15 +18,16 @@ atleast() { [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -1)" = "$2" ]; }  
 [ "$(uname -s)" = Darwin ] || die "Run this in macOS."
 [ "$(id -u)" != 0 ] || die "Run this without sudo. It asks for your password when it's needed."
 mode=${1:-check}
-case $mode in check|install) ;; *) sed -n '2,9s/^# \{0,1\}//p' "$0"; exit 1 ;; esac
+case $mode in check|install) ;; *) sed -n '2,7s/^# \{0,1\}//p' "$0"; exit 1 ;; esac
 
 echo "Foxbat on this Mac"
 board=$(sysctl -n hw.target 2>/dev/null | tr '[:upper:]' '[:lower:]' || true); board=${board%ap}
 project='' model=''
 while read -r b p _ m; do [ "$b" = "${board:-none}" ] && { project=$p model=$m; break; }; done < "$macs"
 [ -n "$project" ] || die "  Foxbat has no profile for this Mac (${board:-Intel}). Nothing was changed."
-if [ "$project" = asahi ]; then least=13.5 list=$repo/installer_data-asahi.json; else least=26.5 list=$repo/installer_data.json; fi
-good "$model ($board), through $([ "$project" = asahi ] && echo Asahi || echo Gravity) Linux"
+[ "$project" = asahi ] || die "  For $model, use mac/install.sh. Nothing was changed."
+least=13.5 list=$repo/installer_data-asahi.json
+good "$model ($board), through Asahi Linux"
 os=$(sw_vers -productVersion)
 if atleast "$os" $least; then good "macOS $os"; else bad "macOS $os is too old. It needs $least."; fi
 if dseditgroup -o checkmember -m "$(id -un)" admin >/dev/null 2>&1; then good "Your account is an administrator's"; else bad "Your account isn't an administrator's."; fi
@@ -35,13 +35,9 @@ free=$(diskutil info -plist / | plutil -extract APFSContainerFree raw - 2>/dev/n
 if [ $free -ge $need ]; then good "$free GB free"; else bad "Only $free GB is free. It needs $need."; fi
 if pmset -g batt | grep -q "AC Power"; then good "Plugged in"; else bad "Plug the Mac in."; fi
 package=$(plutil -extract os_list.0.package raw "$list" 2>/dev/null || true)
-if [ -z "$package" ] || [ ! -s "$repo/os/$package" ]; then bad "Foxbat's Mac package isn't there. Make it with scripts/build-mac-image.sh."
-elif ! plutil -extract os_list.0.supported_boards json -o - "$list" | grep -q "\"$board\""; then bad "Foxbat's Mac package doesn't list this Mac. Make it again with scripts/build-mac-image.sh."
+if [ -z "$package" ] || [ ! -s "$repo/os/$package" ]; then bad "Foxbat's Mac package isn't there. Set FOXBAT_REPO."
+elif ! plutil -extract os_list.0.supported_boards json -o - "$list" | grep -q "\"$board\""; then bad "Foxbat's Mac package doesn't list this Mac."
 else good "Foxbat's package, $package"; fi
-if [ "$project" = gravity ]; then
-	if [ -n "${GRAVITY_INSTALLER:-}" ] && [ -x "$GRAVITY_INSTALLER" ]; then good "Gravity's installer"
-	else bad "Gravity hasn't published its installer yet. Build it from github.com/GravityLinux/installer, and set GRAVITY_INSTALLER."; fi
-fi
 echo
 if [ $mode = check ]; then
 	[ $problems = 0 ] || { echo "Not ready yet. Nothing was changed."; exit 1; }
@@ -61,7 +57,6 @@ T
 read -r -p 'Type "experimental" to go on: ' said
 [ "$said" = experimental ] || die "Nothing was changed."
 export REPO_BASE=$repo
-if [ "$project" = gravity ]; then exec caffeinate -dis "$GRAVITY_INSTALLER" --tui --developer --catalog "$list" --repository "$repo"; fi
 work=$(mktemp -d /tmp/foxbat-install.XXXXXX); cd "$work"
 version=$(curl -fsSL $asahi/latest) || die "Couldn't reach Asahi Linux. Nothing was changed."
 [[ $version =~ ^[0-9A-Za-z.-]+$ ]] || die "Asahi's installer isn't where it's expected. Nothing was changed."

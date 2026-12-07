@@ -29,6 +29,6 @@ Desktop, Linux apps and system share one kernel: there's no virtual machine or c
 
 ## Building images
 
-`scripts/build-image.sh` makes an ISO from a running Foxbat, and `scripts/build-mac-image.sh` makes the package for Macs. See [Images](docs/IMAGES.md), [Updates](docs/UPDATES.md) and [Foxbat on a Mac](docs/MAC.md).
+`scripts/build-image.sh` makes an ISO from a running Foxbat. See [Images](docs/IMAGES.md), [Updates](docs/UPDATES.md) and [Foxbat on a Mac](docs/MAC.md).
 
 To publish an update, change `VERSION` in `brand/build.py`, commit, then push a tag of the same number, such as `v26.12.1`. Foxbat computers offer it in Hangar.
