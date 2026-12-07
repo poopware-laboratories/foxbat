@@ -1,15 +1,22 @@
 # Foxbat on a Mac
 
-**Experimental, and not yet tried on a Mac.** The kernel and package start in QEMU with 16 KB pages, a firmware-only screen and a Mac-like disk. QEMU can't test Apple's keyboard, trackpad, SSD or Wi-Fi.
+**Experimental, and not yet tried on a Mac.** QEMU can't test Apple's hardware. It uses [Gravity Linux](https://gravitylinux.org)'s kernel, graphics and speaker protection, which do work on M4 Macs, with Fedora.
 
-## Which Macs
+## Install
 
-| Macs | Through | Installer list |
-|---|---|---|
-| M4: MacBook Air, 14-inch MacBook Pro, Mac mini, iMac | Gravity Linux | `installer_data.json` |
-| M1 and M2: all of them | Asahi Linux | `installer_data-asahi.json` |
+For Macs with an M4 chip. **Back up first:** it makes macOS's part of the disk smaller, and if that goes wrong you can lose everything on the Mac. You need about 65 GB free (Foxbat takes at least 42 GB of it, and the installer works in the rest), power, and a second Mac in case this one stops starting.
 
-M3, and the M4 Pro and Max, aren't listed yet. The M4 MacBook Air comes first; the M1 and M2 ones share its kernel and boot loader, which has their descriptions too.
+In macOS's Terminal:
+
+    curl -fsSL https://raw.githubusercontent.com/poopware-laboratories/foxbat/main/mac/install.sh | sh
+
+It asks how much space Foxbat gets, shows what it will do, and starts only after you type `INSTALL`. Then shut down, hold the power button until **Loading startup options** appears, and choose **Foxbat** to finish. Run the command again to remove Foxbat.
+
+Add `-s -- --demo` after `sh` for a pretend install that changes nothing.
+
+It's a changed version of Gravity Linux's installer, made by `scripts/build-mac-installer.sh`. How it changes the disk is theirs, unchanged.
+
+M1 and M2 Macs go through Asahi Linux's installer instead, with `scripts/install-mac.sh`. That's further from working. M3 isn't supported.
 
 ## Profiles
 
@@ -20,29 +27,18 @@ M3, and the M4 Pro and Max, aren't listed yet. The M4 MacBook Air comes first; t
 
 It writes what it found to `/etc/foxbat/mac`. Moving the disk to another Mac sets it up again. A Mac without a profile still starts.
 
-## What's ready
+## How it's made
 
-`out/mac/gravity-repository` is a package source for both installers:
+The **Mac** workflow on GitHub builds the kernel, graphics and speaker protection, and puts them in the newest ARM release. Run it from the Actions page.
 
-| File | What it is |
-|---|---|
-| `installer_data*.json` | Two choices: ready-made apps with Hangar, or built from source |
-| `os/foxbat-26.12.0-mac.zip` | Foxbat, its kernel and Gravity's second-stage boot loader |
-| `boot/m1n1.bin` | Gravity's first-stage boot loader |
+## What to expect
 
-Rebuild it with `scripts/build-kernel-mac.sh` (inside Foxbat), then `scripts/build-mac-image.sh`.
+- Screen brightness can't be changed yet.
+- Probably no camera, Touch ID or external screens.
 
-## Before trying it
+## Sound
 
-- Gravity calls the M4 Air (J713) alpha and untested. Its installer with Air support isn't released, so it has to be built from source.
-- Pairing Asahi's installer with Gravity's boot loader is untested.
-- It needs about 40 GB beside macOS, plus the installer's own free space. Root gets 28 GB; accounts get the rest, at least 8 GB.
-- Back up first. The installer resizes macOS's partition and changes start-up security.
-
-## Expected to be missing
-
-- Speakers: left out until they can be protected from too much power
-- Probably the camera, Touch ID and external screens
+The kernel keeps the speakers silent unless Gravity's `beatdropd` is watching how hot they get. ChromiumOS plays on a pretend sound card, and `beatdropd` plays that on the speakers, within the limits macOS has for them.
 
 ## Graphics
 
