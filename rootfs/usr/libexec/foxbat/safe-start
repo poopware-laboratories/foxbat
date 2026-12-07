@@ -1,5 +1,6 @@
 #!/usr/bin/python3
-"""Runs before the desktop starts, and deals with what a power cut left unfinished. ChromiumOS would erase the computer for these:
+"""Runs before the desktop starts. Makes the simulated security chip (TPM) safe against power cuts, and deals with what one left unfinished.
+ChromiumOS would erase the computer for these:
 
 - /var is a new one, because start-up couldn't open the real one. Puts it back (see before-startup).
 - The file with the owner's key is damaged.
@@ -49,6 +50,17 @@ def var():
     elif there("tried"):
         os.remove(KEEP + "/tried")
     touch("good")
+
+
+def chip():
+    """The simulated chip doesn't make sure that what it remembers is on the disk, and it changes with every sign-in. Programs that rely
+    on it do make sure. After a power cut, it would be behind them, and then no password ever works again. So: write at once."""
+    pid = subprocess.run(["pgrep", "-of", "^/usr/bin/tpm2-simulator"], capture_output=True, text=True).stdout.strip()
+    at = STATEFUL + "/unencrypted/tpm2-simulator/NVChip_mount"
+    if pid and subprocess.run(["nsenter", "-t", pid, "-m", "sh", "-c", f"chattr +SD {at} && chattr +S {at}/NVChip && for f in log tree_data; do [ ! -e {at}/$f ] || chattr +S {at}/$f; done"],
+                              capture_output=True).returncode:
+        say("safe-start: the simulated TPM can't be made safe")
+    os.sync()
 
 
 def owner():
@@ -115,7 +127,7 @@ def account():
     os.replace(SETTINGS + ".foxbat", SETTINGS)
 
 
-for step in var, owner, account:
+for step in var, chip, owner, account:
     try:
         step()
     except Exception as err:        # one problem mustn't keep the others from being dealt with, or the desktop from starting
