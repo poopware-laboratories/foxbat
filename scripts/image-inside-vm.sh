@@ -83,7 +83,6 @@ entry() { printf 'menuentry "%s" {\n\tlinux /foxbat/vmlinuz %s enforcing=0\n\tin
 {
 	if [ -n "$safe" ]; then printf 'set timeout=5\n'; else printf 'set timeout_style=hidden\nset timeout=1\n'; fi
 	entry "Install Foxbat $version" "$args quiet loglevel=3$safe"
-	[ -z "$safe" ] || entry "Install Foxbat $version, using the graphics chip (experimental)" "$args quiet loglevel=3"
 	entry "Install Foxbat $version, showing what happens" "$args loglevel=7$safe"
 } > $I/foxbat/grub.cfg
 printf 'search --no-floppy --file /foxbat/root.squashfs --set=root\nset prefix=($root)/foxbat\n' > $W/early.cfg

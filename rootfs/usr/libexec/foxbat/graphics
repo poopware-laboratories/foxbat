@@ -1,0 +1,133 @@
+#!/usr/bin/python3
+"""On a PC: have Chrome draw with an Intel or AMD graphics chip, or with the processor if that doesn't work.
+
+  graphics             before the desktop starts: decide
+  graphics started     the desktop came up
+  graphics signed-in   and somebody could see it
+  graphics watch       start the computer again without the chip if the desktop doesn't come up
+  graphics on | off    from the next start on
+
+The start-up menu turns the chip off if nobody signed in the first time it was used: the screen may have stayed black. See boot.py."""
+import glob, os, platform, re, subprocess, sys, time
+
+sys.path.insert(0, "/usr/libexec/foxbat")
+import boot
+
+CHIPS = {"i915", "amdgpu"}
+CONF = "/etc/chrome_dev.conf"
+SYSTEM, LIBS = "/usr/lib64/chromeos", "/usr/lib64/chromeos-gpu"
+USED, UP = "/run/foxbat-graphics-used", "/run/foxbat-graphics-up"
+SLOW = "--disable-accelerated-2d-canvas"
+
+
+def say(text):
+    with open("/dev/kmsg", "w") as f:
+        f.write(f"foxbat: graphics: {text}\n")
+
+
+def setting():
+    with boot.folder() as d:
+        return boot.read_env(d).get("graphics") if d else None
+
+
+def change(value):
+    with boot.folder(write=True) as d:
+        if not d:
+            return False
+        boot.write_env(d, boot.read_env(d) | {"graphics": value})
+    return True
+
+
+def asked():
+    with open("/proc/cmdline") as f:
+        m = re.search(r"\bfoxbat\.graphics=(\w+)", f.read())
+    return m[1] if m else None          # "off", or "any" to test without a chip
+
+
+def chip():
+    found = {os.path.basename(os.path.realpath(c + "/device/driver")) for c in glob.glob("/sys/class/drm/card*") if "-" not in c}
+    return next(iter(found & CHIPS), None)
+
+
+def libraries():
+    """ChromiumOS's OpenGL can't use these chips, but Gentoo's can."""
+    os.makedirs(LIBS, exist_ok=True)
+    for name in ("libEGL.so.1", "libGLESv2.so.2", "libdrm.so.2", "libwayland-client.so.0"):
+        real = os.path.realpath("/usr/lib64/" + name)
+        for link in (name, re.sub(r"\.\d+$", "", name)):
+            if not os.path.lexists(f"{LIBS}/{link}") or os.path.realpath(f"{LIBS}/{link}") != real:
+                os.symlink(real, f"{LIBS}/.new")
+                os.replace(f"{LIBS}/.new", f"{LIBS}/{link}")
+    # ChromiumOS's libgbm gets screen memory for old Radeons in a way that works for any driver. Use that for new ones.
+    with open(f"{SYSTEM}/libgbm.so.1", "rb") as f:
+        gbm = f.read()
+    if gbm.count(b"\0radeon\0") == 1:
+        gbm = gbm.replace(b"\0radeon\0", b"\0amdgpu\0")
+    with open(f"{LIBS}/.new", "wb") as f:
+        f.write(gbm)
+    os.chmod(f"{LIBS}/.new", 0o755)
+    os.replace(f"{LIBS}/.new", f"{LIBS}/libgbm.so.1")
+
+
+def works(mode):
+    try:
+        libraries()
+        p = subprocess.run(["/usr/libexec/foxbat/gpu-test"] + (["--any"] if mode == "any" else []), capture_output=True, text=True, timeout=30,
+                           env=os.environ | {"LD_LIBRARY_PATH": f"{LIBS}:{SYSTEM}"})
+    except (OSError, subprocess.TimeoutExpired) as e:
+        say(e)
+        return False
+    say(", ".join(p.stdout.split("\n")[:-1]) + f" ({p.returncode})")
+    return p.returncode == 0
+
+
+def chrome(fast):
+    with open(CONF) as f:
+        old = f.read()
+    lines = [n for n in old.splitlines() if n != SLOW and not n.startswith("LD_LIBRARY_PATH=")]
+    lines += [f"LD_LIBRARY_PATH={LIBS}:{SYSTEM}"] if fast else [f"LD_LIBRARY_PATH={SYSTEM}", SLOW]
+    new = "\n".join(lines) + "\n"
+    if set(new.splitlines()) != set(old.splitlines()):
+        with open(CONF, "w") as f:          # in place, to keep its owner and label
+            f.write(new)
+
+
+def again(why):
+    if not change("off"):
+        return
+    say(why + ", so starting again without the graphics chip")
+    subprocess.run(["sync"])
+    subprocess.run(["reboot"])
+    time.sleep(60)
+
+
+def decide():
+    if os.path.exists(USED) or os.path.exists(UP):      # the desktop is only restarting
+        return
+    mode = asked()
+    use = mode != "off" and (chip() or mode == "any")
+    fast = bool(use) and works(mode)
+    if use and not fast and mode != "any":
+        again("the test failed")
+    chrome(fast)
+    if use:
+        open(USED, "w").close()
+
+
+def signed_in():
+    if setting() == "trying":
+        change("on")
+
+
+def watch():
+    if os.path.exists(USED):
+        time.sleep(120)
+        if not os.path.exists(UP):
+            again("the desktop didn't start")
+
+
+if platform.machine() == "x86_64":
+    what = sys.argv[1:] or [""]
+    if what[0] in ("on", "off"):
+        sys.exit(0 if change(what[0]) else "Foxbat's start-up menu doesn't start this computer.")
+    {"": decide, "started": lambda: open(UP, "w").close(), "signed-in": signed_in, "watch": watch}[what[0]]()

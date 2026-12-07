@@ -16,7 +16,17 @@ It's put together on an ARM Foxbat, with the same build of ChromiumOS for x86-64
 4. Run `x86-inside-vm.sh base packages chromiumos finish` inside Foxbat.
 5. Run `scripts/build-image.sh x86_64`.
 
-ChromiumOS's public build has no drivers for PCs' graphics chips, so the processor draws on the screen the firmware set up. Another choice in the start-up menu uses the chip.
+## Graphics on PCs
+
+Foxbat uses Intel and AMD graphics chips, through Gentoo's Mesa. ChromiumOS's own can't. **It hasn't been tried on a real chip yet.** NVIDIA chips, very old Radeons and Intel chips that need the `xe` driver aren't used: the processor draws, on the screen the firmware set up. The installer always works that way.
+
+If the chip doesn't work, Foxbat stops using it by itself:
+
+- Before the desktop starts, `gpu-test` has the chip draw a picture, and looks whether it's right.
+- If the desktop doesn't come up in two minutes, the computer restarts without the chip.
+- If nobody signs in the first time, the screen may have stayed black, so turning the computer off and on starts it without the chip.
+
+To choose yourself, hold Esc while the computer starts, and pick **without the graphics chip** or **trying the graphics chip again**. In a terminal, it's `sudo /usr/libexec/foxbat/graphics off`, or `on`.
 
 ## What's missing
 

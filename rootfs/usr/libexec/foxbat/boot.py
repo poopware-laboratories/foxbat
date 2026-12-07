@@ -4,6 +4,7 @@ A kernel is tried once. It becomes the one that starts only when the desktop has
 import contextlib, glob, os, re, subprocess, tempfile
 
 KERNEL = re.compile(r"vmlinuz-([\w.+-]+)")
+GRAPHICS = "i915", "amdgpu"
 
 
 def entry(title, rel, cmdline, ident):
@@ -27,12 +28,28 @@ if [ -n "${{next_entry}}" ]; then
 	save_env next_entry
 fi
 """
+    pc = "modprobe.blacklist=" in cmdline
+    if pc:
+        # Intel's and AMD's drivers are used, unless the first start with them ended without anyone signing in.
+        cmdline = re.sub(r"(?<=modprobe\.blacklist=)\S+", lambda m: ",".join(n for n in m[0].split(",") if n not in GRAPHICS), cmdline) + " ${gpu}"
+        text += f"""set without="modprobe.blacklist={','.join(GRAPHICS)} foxbat.graphics=off"
+if [ "${{graphics}}" = "trying" ]; then
+	set graphics=off
+	save_env graphics
+fi
+if [ "${{graphics}}" = "off" ]; then
+	set gpu="${{without}}"
+elif [ "${{graphics}}" != "on" ]; then
+	set graphics=trying
+	save_env graphics
+fi
+"""
     for r in releases:
         text += entry(f"Foxbat, Linux {r}", r, cmdline, r)
-    own = re.sub(r"\s*modprobe\.blacklist=\S+", "", cmdline)
     for r in releases[:1]:
-        if own != cmdline:
-            text += entry("Foxbat, using the graphics chip (experimental)", r, own, "graphics")
+        if pc:
+            for title, ident, gpu, value in (("without the graphics chip", "nogpu", "${without}", "off"), ("trying the graphics chip again", "gpu", "", "trying")):
+                text += entry(f"Foxbat, {title}", r, cmdline, ident).replace("{\n", f'{{\n\tset gpu="{gpu}"\n\tset graphics={value}\n\tsave_env graphics\n', 1)
         text += entry("Foxbat, showing what happens while it starts", r, re.sub(r"loglevel=\d", "loglevel=7", cmdline) + " ignore_loglevel", "verbose")
     return text
 

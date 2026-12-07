@@ -46,3 +46,11 @@ if "foxbat" not in s:
         assert s.count(old) == 1, old
         s = s.replace(old, new)
     open(f, "w").write(s)
+
+# A PC's own keyboard. Chrome takes it for a Chromebook's, whose top row isn't F1 to F12 and whose launcher key is a circle. Say it's an ordinary one.
+f = "drivers/input/keyboard/atkbd.c"
+s = open(f).read()
+old = "\tinput_dev->id.bustype = BUS_I8042;\n"
+if "foxbat" not in s:
+    assert s.count(old) == 1
+    open(f, "w").write(s.replace(old, "\tinput_dev->id.bustype = BUS_USB; /* foxbat */\n"))
