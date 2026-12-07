@@ -7,8 +7,26 @@ Chrome's private folder. Run after every package is installed."""
 import glob, os, re, shutil, subprocess
 
 LIB, KEEP = "/usr/lib64", "/usr/lib64/chromeos"
-# The system draws its boot screen with this one, so it stays where it is.
-LEAVE = {"libminigbm.so.1.0.0"}
+# The system draws its boot screen with this one, so it stays where it is. Chrome doesn't start with Mesa's libgbm in its place.
+GBM = "libminigbm.so.1.0.0"
+LEAVE = {GBM}
+
+
+def link(path, to):
+    if not os.path.islink(path) or os.readlink(path) != to:
+        if os.path.lexists(path + ".new"):
+            os.unlink(path + ".new")
+        os.symlink(to, path + ".new")
+        os.replace(path + ".new", path)
+
+
+def keep_gbm():
+    """Installing Mesa points libgbm at its own."""
+    if os.path.exists(f"{LIB}/{GBM}"):
+        os.makedirs(KEEP, exist_ok=True)
+        link(f"{KEEP}/{GBM}", "../" + GBM)
+        link(f"{KEEP}/libgbm.so.1", GBM)
+        link(f"{LIB}/libgbm.so.1", GBM)
 
 
 def owned():
@@ -28,17 +46,17 @@ def owned():
 
 def main():
     ours, moved = owned(), []
-    for link in os.listdir(LIB):
-        path = f"{LIB}/{link}"
-        if not (re.search(r"\.so\.\d", link) and os.path.islink(path) and link in ours):
+    for n in os.listdir(LIB):
+        path = f"{LIB}/{n}"
+        if not (re.search(r"\.so\.\d", n) and os.path.islink(path) and n in ours):
             continue
         real = os.path.realpath(path)
         name = os.path.basename(real)
         if os.path.dirname(real) != LIB or name in ours or name in LEAVE or not os.path.isfile(real):
             continue
         os.makedirs(KEEP, exist_ok=True)
-        if not os.path.exists(f"{KEEP}/{link}"):
-            shutil.copy2(real, f"{KEEP}/{link}")
+        if not os.path.exists(f"{KEEP}/{n}"):
+            shutil.copy2(real, f"{KEEP}/{n}")
         os.rename(real, f"{KEEP}/{name}")
         moved.append(name)
     if moved:
@@ -47,3 +65,4 @@ def main():
 
 
 main()
+keep_gbm()
