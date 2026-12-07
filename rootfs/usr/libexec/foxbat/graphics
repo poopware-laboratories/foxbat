@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""On a PC: have Chrome draw with an Intel or AMD graphics chip, or with the processor if that doesn't work.
+"""Have Chrome draw with an Intel or AMD graphics chip, or with the processor if that doesn't work.
 
   graphics             before the desktop starts: decide
   graphics started     the desktop came up
@@ -7,7 +7,9 @@
   graphics watch       start the computer again without the chip if the desktop doesn't come up
   graphics on | off    from the next start on
 
-The start-up menu turns the chip off if nobody signed in the first time it was used: the screen may have stayed black. See boot.py."""
+On an ARM virtual machine whose display can draw, such as UTM's: the same, with ChromiumOS's OpenGL and vm-graphics.c. If the desktop doesn't come up, only the desktop starts again.
+
+On a PC, the start-up menu turns the chip off if nobody signed in the first time it was used: the screen may have stayed black. See boot.py."""
 import glob, os, platform, re, subprocess, sys, time
 
 sys.path.insert(0, "/usr/libexec/foxbat")
@@ -126,8 +128,103 @@ def watch():
             again("the desktop didn't start")
 
 
-if platform.machine() == "x86_64":
-    what = sys.argv[1:] or [""]
+VM_STATE, VM_LIB = "/etc/foxbat/vm-graphics", "/usr/libexec/foxbat/vm-graphics.so"     # "trying", "on" or "off"
+VM_SLOW = "FOXBAT_GRAPHICS=off"
+
+
+def vm_draws():
+    """Virtio-gpu's first feature is OpenGL."""
+    for f in glob.glob("/sys/bus/virtio/drivers/virtio_gpu/virtio*/features"):
+        with open(f) as features:
+            return features.read(1) == "1"
+    return False
+
+
+def vm_setting():
+    try:
+        with open(VM_STATE) as f:
+            return f.read().strip()
+    except FileNotFoundError:
+        return None
+
+
+def vm_change(value):
+    os.makedirs(os.path.dirname(VM_STATE), exist_ok=True)
+    with open(VM_STATE + ".new", "w") as f:
+        f.write(value + "\n")
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(VM_STATE + ".new", VM_STATE)
+    return True
+
+
+def vm_works():
+    env = {"PATH": os.environ.get("PATH", "/usr/bin"), "LD_LIBRARY_PATH": SYSTEM, "LIBGL_DRIVERS_PATH": f"{SYSTEM}/dri:/usr/lib64/dri", "LD_PRELOAD": VM_LIB}
+    try:
+        p = subprocess.run(["/usr/libexec/foxbat/gpu-test", "--virtual"], capture_output=True, text=True, timeout=20, env=env)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        say(e)
+        return False
+    say(", ".join(p.stdout.split("\n")[:-1]) + f" ({p.returncode})")
+    return p.returncode == 0
+
+
+def vm_chrome(lines):
+    with open(CONF) as f:
+        old = f.read()
+    mine = {f"LD_PRELOAD={VM_LIB}", VM_SLOW, SLOW}
+    new = "\n".join([n for n in old.splitlines() if n not in mine] + lines) + "\n"
+    if set(new.splitlines()) != set(old.splitlines()):
+        with open(CONF, "w") as f:
+            f.write(new)
+
+
+def vm_decide():
+    if os.path.exists(USED) or os.path.exists(UP):
+        return
+    if not vm_draws() or not os.path.exists(VM_LIB):        # a plain display
+        vm_chrome([SLOW])
+        return
+    if vm_setting() == "trying" and asked() != "off":
+        vm_change("off")
+        say("nobody signed in the last time the display drew, so the processor does it. To try again: graphics on")
+    if asked() != "off" and vm_setting() != "off" and vm_works():
+        if vm_setting() != "on":
+            vm_change("trying")
+        open(USED, "w").close()
+        vm_chrome([f"LD_PRELOAD={VM_LIB}"])
+    else:
+        vm_chrome([f"LD_PRELOAD={VM_LIB}", VM_SLOW, SLOW])
+
+
+def vm_signed_in():
+    if os.path.exists(USED) and vm_setting() == "trying":
+        vm_change("on")
+
+
+def vm_watch():
+    if os.path.exists(USED) and not os.path.exists(UP):
+        stopped = 0
+        for _ in range(30):         # a minute and a half, or until the system has given up on Chrome
+            time.sleep(3)
+            state = subprocess.run(["initctl", "status", "ui"], capture_output=True, text=True).stdout
+            stopped = stopped + 1 if "stop/waiting" in state else 0
+            if os.path.exists(UP) or stopped == 3:
+                break
+        if not os.path.exists(UP):
+            say("the desktop didn't start, so the processor does the drawing")
+            vm_change("off")
+            vm_chrome([f"LD_PRELOAD={VM_LIB}", VM_SLOW, SLOW])
+            if subprocess.run(["initctl", "restart", "ui"], capture_output=True).returncode:
+                subprocess.run(["initctl", "start", "ui"])
+
+
+what = sys.argv[1:] or [""]
+if platform.machine() == "aarch64" and not platform.release().endswith("-foxbat-mac"):
+    if what[0] in ("on", "off"):
+        sys.exit(0 if vm_change(what[0]) else 1)
+    {"": vm_decide, "started": lambda: open(UP, "w").close(), "signed-in": vm_signed_in, "watch": vm_watch}[what[0]]()
+elif platform.machine() == "x86_64":
     if what[0] in ("on", "off"):
         sys.exit(0 if change(what[0]) else "Foxbat's start-up menu doesn't start this computer.")
     {"": decide, "started": lambda: open(UP, "w").close(), "signed-in": signed_in, "watch": watch}[what[0]]()
