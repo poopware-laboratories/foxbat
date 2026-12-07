@@ -64,7 +64,8 @@ def put(src, dst):
             caps = None
     else:
         return False
-    os.chown(dst, st.st_uid, st.st_gid, follow_symlinks=False)
+    # 1000 is the person using the computer here; programs are not theirs to change.
+    os.chown(dst, 0 if st.st_uid == 1000 and "/usr/" in dst else st.st_uid, st.st_gid, follow_symlinks=False)
     if stat.S_ISREG(st.st_mode):
         os.chmod(dst, stat.S_IMODE(st.st_mode))
         os.utime(dst, ns=(st.st_atime_ns, st.st_mtime_ns))

@@ -52,6 +52,7 @@ src_unpack() {
 	mkdir "${WORKDIR}/system" || die
 	debugfs -R "rdump / ${WORKDIR}/system" "${WORKDIR}/system.img" >/dev/null 2>"${T}/debugfs.log"
 	[[ -x ${WORKDIR}/system/sbin/init && -x ${WORKDIR}/system/opt/google/chrome/chrome ]] || die "the system is incomplete"
+	/usr/bin/python3 -I /usr/libexec/foxbat/unpack-special "${WORKDIR}/system.img" "${WORKDIR}/system" || die
 	rm "${WORKDIR}/system.img" || die
 }
 

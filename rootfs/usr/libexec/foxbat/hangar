@@ -487,11 +487,17 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def make_secret():
+    # Two jobs may do this at the same time when the computer first starts.
     if not os.path.exists(SECRET):
-        fd = os.open(SECRET, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o640)
-        os.write(fd, secrets.token_urlsafe(24).encode())
-        os.close(fd)
-    shutil.chown(SECRET, "root", "chronos")
+        new = f"{SECRET}.{os.getpid()}"
+        with open(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o640), "w") as f:
+            f.write(secrets.token_urlsafe(24))
+        shutil.chown(new, "root", "chronos")
+        try:
+            os.link(new, SECRET)
+        except FileExistsError:
+            pass
+        os.unlink(new)
     with open(SECRET) as f:
         return f.read().strip()
 

@@ -71,7 +71,7 @@ def ready_made():
 
 # --- Foxbat -------------------------------------------------------------------------------------------------------------
 
-HOME = "https://github.com/vgs499p/foxbat"        # Foxbat's own files: the newest tag such as v26.12.1
+HOME = "https://github.com/poopware-laboratories/foxbat"        # Foxbat's own files: the newest tag such as v26.12.1
 FOXBAT_PARTS = {"rootfs": "/", "overlay": REPO, "brand": "/usr/share/foxbat/brand"}
 
 
