@@ -34,7 +34,9 @@ mkdir -p $R/mnt/mesa; mount --bind $P $R/mnt/mesa
 echo 'media-libs/mesa::foxbat **' > $R/etc/portage/package.accept_keywords/mesa-mac
 mkdir -p $R/etc/portage/package.mask; echo 'media-libs/mesa::gentoo' > $R/etc/portage/package.mask/mesa-mac
 cp $P/package.use $R/etc/portage/package.use/mesa-mac
-chroot $R /usr/bin/env -i PATH=/usr/bin:/usr/sbin:/bin:/sbin HOME=/root PKGDIR=/mnt/mesa PORTAGE_TMPDIR=/usr/foxbat/tmp FEATURES="-sandbox -usersandbox -pid-sandbox -network-sandbox -ipc-sandbox" emerge --color=n --oneshot --nodeps --usepkgonly --getbinpkg=n media-libs/vulkan-loader "media-libs/mesa::foxbat"
+portage() { chroot $R /usr/bin/env -i PATH=/usr/bin:/usr/sbin:/bin:/sbin HOME=/root PKGDIR=/mnt/mesa PORTAGE_TMPDIR=/usr/foxbat/tmp BINPKG_FORMAT=gpkg FEATURES="binpkg-multi-instance -sandbox -usersandbox -pid-sandbox -network-sandbox -ipc-sandbox" "$@"; }
+portage emaint binhost --fix        # writes the list of what's there
+portage emerge --color=n --oneshot --nodeps --usepkgonly --getbinpkg=n media-libs/vulkan-loader "media-libs/mesa::foxbat"
 umount $R/mnt/mesa; rmdir $R/mnt/mesa
 for d in db/pkg db/repos cache/binpkgs cache/edb lib/portage lib/gentoo; do umount $R/var/$d; done
 umount -l $R/dev $R/proc
