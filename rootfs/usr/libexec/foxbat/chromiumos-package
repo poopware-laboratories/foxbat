@@ -60,7 +60,7 @@ def put(src, dst):
         shutil.copyfile(src, dst)
         try:
             caps = os.getxattr(src, "security.capability")
-        except OSError:
+        except (OSError, AttributeError):       # AttributeError: emulated, see x86-inside-vm.sh
             caps = None
     else:
         return False

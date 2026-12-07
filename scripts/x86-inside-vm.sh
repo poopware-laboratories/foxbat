@@ -63,7 +63,7 @@ packages() {
 	hold; files
 	get --update --deep --newuse --keep-going $(grep -vE "chromiumos|cowsay|xeyes|media-libs/mesa|gentoo-sources|poopterm|waydroid|sommelier|pahole|dev-lang/rust$" /var/lib/portage/world) sys-boot/grub dev-python/pillow gnome-base/librsvg dev-libs/libisoburn sys-kernel/linux-firmware
 	# With Foxbat's patch. It needs a real x86-64 processor, so GitHub builds it: see .github/workflows/packages.yml. Put what comes out in glibc/.
-	rm -rf $R/usr/foxbat/glibc; cp -r $X/glibc $R/usr/foxbat/; in_ "PKGDIR=/usr/foxbat/glibc emaint binhost --fix; PKGDIR=/usr/foxbat/glibc emerge --color=n --oneshot --nodeps --usepkgonly --getbinpkg=n sys-libs/glibc"; rm -rf $R/usr/foxbat/glibc
+	rm -rf $R/usr/foxbat/glibc; cp -r $X/glibc $R/usr/foxbat/; in_ "PKGDIR=/usr/foxbat/glibc emaint binhost --fix; PKGDIR=/usr/foxbat/glibc emerge --color=n --oneshot --nodeps --usepkgonly --getbinpkg=n --binpkg-respect-user-patches=n sys-libs/glibc"; rm -rf $R/usr/foxbat/glibc
 	get dev-lang/rust-bin gui-wm/sommelier app-containers/waydroid x11-terms/poopterm
 }
 
@@ -126,6 +126,8 @@ finish() {
 	in_ python3 -I /usr/libexec/foxbat/fix-libs; in_ ldconfig
 	mkdir -p $R/usr/foxbat/update; in_ bash /usr/libexec/foxbat/setup
 	in_ eselect news read --quiet all >/dev/null 2>&1 || true
+	# What programs may do without being root. It's kept in extended attributes.
+	getcap -r /usr/bin /usr/libexec /usr/lib64 2>/dev/null | while read -r p caps; do [ ! -f $R$p ] || setcap "$caps" $R$p; done
 	rsync -a --delete $X/kroot/lib/modules/ $R/usr/lib/modules/
 	# Firmware for what no PC with a screen has
 	(cd $R/lib/firmware && rm -rf netronome mellanox liquidio qcom qed cxgb4 dpaa2 mrvl/prestera ti ti-connectivity arm imx amlogic rockchip cavium myri10ge bnx2x libertas vpu)
@@ -133,7 +135,7 @@ finish() {
 	echo "Programs that don't find their libraries:"
 	in_ 'for f in /usr/bin/* /opt/google/chrome/chrome; do [ -f "$f" ] && [ ! -L "$f" ] || continue; m=$(LD_LIBRARY_PATH=/usr/lib64/chromeos ldd "$f" 2>&1 | grep "not found"); [ -z "$m" ] || echo "$f: $m"; done' | head -n 30
 	letgo
-	rm -f $R/do.sh $R/usr/lib/python3.*/site-packages/zz-emulated.pth
+	rm -rf $R/do.sh $R/usr/lib/python3.*/site-packages/zz-emulated.pth
 	du -xsh $R
 }
 
