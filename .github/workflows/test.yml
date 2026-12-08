@@ -23,7 +23,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arch: ${{ fromJSON((inputs.arch == '' || inputs.arch == 'both') && '["aarch64","x86_64"]' || format('["{0}"]', inputs.arch)) }}
+        # A change to the test itself only tries x86-64, which GitHub can run quickly. ARM has to be emulated there: an hour or two.
+        arch: ${{ fromJSON(github.event_name == 'push' && '["x86_64"]' || (inputs.arch == 'both' && '["aarch64","x86_64"]' || format('["{0}"]', inputs.arch))) }}
     runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 300
     steps:
