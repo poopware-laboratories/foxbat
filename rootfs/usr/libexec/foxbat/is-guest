@@ -1,0 +1,3 @@
+#!/bin/sh
+# Is the person at the computer a guest? Guests get a browser, but no terminal or Linux apps: those could leave things behind for the accounts.
+exec pgrep -u chronos -f '^/opt/google/chrome/chrome .*--bwsi( |$)' >/dev/null

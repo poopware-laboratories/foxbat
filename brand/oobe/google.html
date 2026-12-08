@@ -1,0 +1,12 @@
+<oobe-adaptive-dialog for-step="loading" role="dialog" aria-label="Forgot your password?">
+  <iron-icon slot="icon" icon="oobe-32:lock"></iron-icon>
+  <h1 slot="title">Forgot your password?</h1>
+  <div slot="subtitle">Foxbat can't recover or reset it, because your files are encrypted with it.</div>
+  <div slot="content" class="landscape-header-aligned">
+    <p>Go back to try again. Check the keyboard layout, and that Caps Lock is off.</p>
+    <p>If you can't remember it, choose <b>Add Person</b> at the bottom of the screen to make a new account. This one stays as it is.</p>
+  </div>
+  <div slot="bottom-buttons">
+    <oobe-text-button class="focus-on-show" inverse on-click="onInterstitialBackButtonClicked"><div slot="text">Go back</div></oobe-text-button>
+  </div>
+</oobe-adaptive-dialog>

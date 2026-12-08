@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Foxbat's account page, in place of ChromeOS's page for Google accounts.
+"""Foxbat's account page, in place of ChromeOS's page for Google accounts. Also: no Google on the pages for guests and lost passwords.
 
   account.py     update the one in this computer's Chrome, if it's an older one. (A new ChromiumOS gets it from build.py.)"""
 import os, sys
@@ -34,7 +34,39 @@ def put(pak, find, mark=b'id="userCreationDialog"'):
 
     replace(find(pak, mark, b"getTemplate"), page)
     replace(find(pak, b'"user-creation-element"', b"customElements.define(UserCreation.is"), script)
+
+    def guest_page(old):
+        if "foxbatGuest" in old:
+            return old
+        old = swap(old, "</style>", "#termsTitle,#terms,#usageStats{display:none!important}</style>")
+        old = swap(old, '<div id="termsTitle">', (HERE / "oobe/guest.html").read_text() + '<div id="termsTitle">')
+        return swap(old, '\n        text-key="guestTosAccept"', "")
+
+    def guest_script(old):      # nothing about guests goes to Google
+        return old if "usageChecked:{type:Boolean,value:false}" in old else swap(old, "usageChecked:{type:Boolean,value:true}", "usageChecked:{type:Boolean,value:false}")
+
+    def google_page(old):
+        a = old.index("<!--foxbat-->" if "<!--foxbat-->" in old else "<oobe-loading-dialog")
+        return old[:a] + "<!--foxbat-->" + (HERE / "oobe/google.html").read_text() + old[old.index('<oobe-modal-dialog id="enrollmentNudge">'):]
+
+    def google_script(old):     # never open Google's page, and keep showing the one above
+        if "/*foxbat*/" in old:
+            return old
+        old = swap(old, "this.authenticator.load(AuthMode.DEFAULT,this.authenticatorParams)", "/*foxbat*/this.clearLoadingTimer();this.onLoginUiVisible()")
+        old = swap(old, "doReload(){this.authenticator.reload();this.loadingFrameContents=true;this.startLoadingTimer();", "doReload(){this.loadingFrameContents=true;")
+        return swap(old, "toggleLoadingUi(isShown){this.loadingFrameContents=isShown}", "toggleLoadingUi(){}")
+
+    replace(find(pak, b'id="guestTosGoogleEulaWebview"', b"getTemplate"), guest_page)
+    replace(find(pak, b'initializeLoginScreen("GuestTosScreen")'), guest_script)
+    replace(find(pak, b'id="signin-frame-dialog"', b'id="enrollmentNudge"', b"getTemplate"), google_page)
+    replace(find(pak, b'initializeLoginScreen("GaiaSigninScreen")'), google_script)
     return changed
+
+
+def swap(text, old, new):
+    if text.count(old) != 1:
+        sys.exit(f"Foxbat's account page doesn't fit this Chrome: {old!r}")
+    return text.replace(old, new)
 
 
 def find(pak, *needles):

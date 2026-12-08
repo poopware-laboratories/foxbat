@@ -2,6 +2,9 @@
 # The shell behind Foxbat's Terminal app. Chrome starts it as /usr/bin/crosh.
 # Programs started by Chrome may never gain privileges, which breaks sudo, so connect
 # to a fresh local login instead.
+if /usr/libexec/foxbat/is-guest; then
+	printf '\n  The terminal needs a Foxbat account.\n  Press Enter to close it.\n'; read -r _; exit 0
+fi
 unset LD_LIBRARY_PATH LIBGL_DRIVERS_PATH LD_PRELOAD FOXBAT_GRAPHICS
 export HOME=/home/chronos/user/MyFiles USER=chronos LOGNAME=chronos SHELL=/bin/bash TERM="${TERM:-xterm-256color}" LANG="${LANG:-C.UTF-8}"
 cd "$HOME" 2>/dev/null || cd /
