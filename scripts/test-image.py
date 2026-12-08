@@ -161,9 +161,9 @@ exec sh -c 'echo "<3>{SHOWN}" > /dev/kmsg'
 
 # What's worth knowing about the installed system at the end, whether it worked or not.
 LOOK = [
-    "uptime", "initctl status ui", "initctl list | grep -v 'start/running' | sort", "ls -la /var/spool/crash /home/chronos/crash 2>/dev/null",
+    "uptime", "command -v foxbat-info >/dev/null && foxbat-info", "initctl status ui", "initctl list | grep -v 'start/running' | sort", "ls -la /var/spool/crash /home/chronos/crash 2>/dev/null",
     "tail -n 60 /var/log/ui/ui.LATEST", "tail -n 80 /var/log/chrome/chrome", "grep -iE 'respawn|terminated|killed' /var/log/messages | tail -n 40",
-    "dmesg | grep -iE 'segfault|oops|bug:|error|fail|coredump' | tail -n 60", "ps -eo pid,etime,rss,args --sort=-rss | head -n 25", "df -h / /mnt/stateful_partition",
+    "dmesg | grep -iE 'segfault|oops|bug:|error|fail|coredump' | tail -n 60", "ps -eo pid,etime,rss,args --sort=-rss | head -n 25 | cut -c 1-160", "df -h / /mnt/stateful_partition",
 ]
 
 
