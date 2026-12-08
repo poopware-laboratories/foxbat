@@ -161,7 +161,7 @@ exec sh -c 'echo "<3>{SHOWN}" > /dev/kmsg'
 
 # What's worth knowing about the installed system at the end, whether it worked or not.
 LOOK = [
-    "uptime", "initctl status foxbat-test-shown ui", "initctl list | grep -v 'start/running' | sort", "ls -la /var/spool/crash /home/chronos/crash 2>/dev/null",
+    "uptime", "initctl status ui", "initctl list | grep -v 'start/running' | sort", "ls -la /var/spool/crash /home/chronos/crash 2>/dev/null",
     "tail -n 60 /var/log/ui/ui.LATEST", "tail -n 80 /var/log/chrome/chrome", "grep -iE 'respawn|terminated|killed' /var/log/messages | tail -n 40",
     "dmesg | grep -iE 'segfault|oops|bug:|error|fail|coredump' | tail -n 60", "ps -eo pid,etime,rss,args --sort=-rss | head -n 25", "df -h / /mnt/stateful_partition",
 ]
@@ -233,6 +233,7 @@ def main():
     picture("last")
     with open(f"{out}/looked.txt", "w") as f:
         if vm.shell(3):
+            vm.do("dmesg -n 1", 1)          # the kernel's messages would get mixed in with the answers
             for c in LOOK:
                 vm.seen = ""
                 vm.type(f"echo FOXBAT-TEST-BEGIN; ({c}) 2>&1 | cat; echo FOXBAT-TEST-END")
