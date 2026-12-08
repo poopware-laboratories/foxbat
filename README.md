@@ -88,8 +88,11 @@ You need at least 24 GB of disk space.
 | `foxbat doctor` | Finds and fixes problems |
 | `foxbat kernel` | Shows and changes kernels |
 | `foxbat tune` | Sets the compiler up for your processor (experimental) |
+| `foxbat list` | Shows the apps you picked, from Gentoo and Flathub |
+| `foxbat info` | Shows what your computer is and what it runs |
+| `foxbat report` | Saves that and the logs to Downloads, to attach to a bug report |
 
-`emerge` works too, as on any Gentoo.
+<kbd>Tab</kbd> completes commands and app names. `emerge` works too, as on any Gentoo.
 
 </details>
 

@@ -24,3 +24,26 @@ if [[ $- == *i* ]]; then
 		return 127
 	}
 fi
+# Tab completes foxbat's commands, and the apps they take: any package for install and compile, the ones you picked for remove.
+if [[ $- == *i* ]]; then
+	_foxbat() {
+		local cur=${COMP_WORDS[COMP_CWORD]} p
+		if (( COMP_CWORD == 1 )); then
+			mapfile -t COMPREPLY < <(compgen -W "install compile remove search list update kernel tune doctor clean info report help" -- "$cur")
+			return
+		fi
+		case ${COMP_WORDS[1]} in
+			install|compile)
+				[[ ${#cur} -ge 2 ]] || return
+				COMPREPLY=()
+				for p in /var/db/repos/*/*/"$cur"*/; do
+					[[ -d $p ]] || continue
+					p=${p%/}; COMPREPLY+=("${p##*/}")
+				done
+				mapfile -t COMPREPLY < <(printf '%s\n' "${COMPREPLY[@]}" | sort -u | head -n 200) ;;
+			remove) mapfile -t COMPREPLY < <(sed 's|.*/||' /var/lib/portage/world 2>/dev/null | grep -- "^$cur") ;;
+			update) mapfile -t COMPREPLY < <(compgen -W "foxbat gentoo poopterm chromiumos" -- "$cur") ;;
+		esac
+	}
+	complete -F _foxbat foxbat
+fi

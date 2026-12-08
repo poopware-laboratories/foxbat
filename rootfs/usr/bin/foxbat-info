@@ -1,0 +1,71 @@
+#!/bin/bash
+# What this computer is and what it runs, for questions and bug reports.
+#   foxbat-info            show it
+#   foxbat-info report     put it, with the logs that explain most problems, in one file in Downloads, to attach to a bug report
+export PATH=/usr/bin:/usr/sbin:/bin:/sbin LC_ALL=C.UTF-8
+first() { for f; do [ -r "$f" ] && { tr -d '\0' < "$f"; return; }; done; }
+value() { sed -n "s/^$1=//p" /etc/lsb-release 2>/dev/null | head -n 1; }
+
+info() {
+	local model vendor mem cpus gfx gpu apps
+	model=$(first /proc/device-tree/model /sys/class/dmi/id/product_name)
+	[ -n "$model" ] || model=unknown
+	vendor=$(first /sys/class/dmi/id/sys_vendor)
+	case "$vendor" in ''|"$model"*|QEMU) ;; *) model="$vendor $model" ;; esac
+	mem=$(awk '/^MemTotal:/ { printf "%.1f GB", $2 / 1048576 }' /proc/meminfo)
+	cpus=$(sed -n 's/^model name\s*: //p' /proc/cpuinfo | head -n 1)
+	[ -n "$cpus" ] || cpus=$(uname -m)
+	gfx="the processor draws"
+	if grep -q '^LD_LIBRARY_PATH=.*chromeos-gpu' /etc/chrome_dev.conf 2>/dev/null; then gfx="the graphics chip draws"; fi
+	[ ! -e /etc/foxbat/graphics-off ] || gfx="$gfx (the chip was turned off)"
+	gpu=$(for d in /sys/class/drm/card[0-9]; do [ -e "$d/device/driver" ] && basename "$(readlink "$d/device/driver")"; done | sort -u | paste -sd, -)
+	apps=$(cat /etc/foxbat/apps 2>/dev/null); case "$apps" in ready) apps="ready-made, with Hangar" ;; source) apps="built on this computer" ;; *) apps=unknown ;; esac
+	cat <<I
+Foxbat       $(first /usr/share/foxbat/version || echo unknown)
+ChromiumOS   $(value CHROMEOS_RELEASE_VERSION) ($(value CHROMEOS_RELEASE_BOARD))
+Chrome       $(value CHROMEOS_RELEASE_CHROME_MILESTONE)
+Linux        $(uname -r)
+Computer     $model
+Processor    $cpus, $(nproc) cores
+Memory       $mem
+Screen       ${gpu:-none}: $gfx
+Disk         $(df -h --output=avail /usr/foxbat 2>/dev/null | tail -n 1 | tr -d ' ') free of $(df -h --output=size /usr/foxbat 2>/dev/null | tail -n 1 | tr -d ' ')
+Apps         $apps
+Up for       $(uptime -p 2>/dev/null | sed 's/^up //')
+I
+	[ -s /etc/foxbat/mac ] && echo "Mac          $(paste -sd' ' /etc/foxbat/mac)"
+	return 0
+}
+
+report() {
+	[ "$(id -u)" = 0 ] || exec sudo "$0" report
+	local dir="/home/chronos/user/MyFiles/Downloads" name tmp
+	[ -d "$dir" ] || dir=/tmp
+	name="foxbat-report-$(date +%Y%m%d-%H%M%S)"
+	tmp=$(mktemp -d)
+	mkdir "$tmp/$name"
+	cd "$tmp/$name" || exit 1
+	info > info.txt 2>&1
+	dmesg > kernel.txt 2>&1
+	initctl list > jobs.txt 2>&1
+	foxbat-doctor > doctor.txt 2>&1
+	cat /proc/cmdline > cmdline.txt
+	tail -n 3000 /var/log/messages > messages.txt 2>/dev/null
+	tail -n 1000 /var/log/ui/ui.LATEST > ui.txt 2>/dev/null
+	tail -n 2000 /var/log/chrome/chrome > chrome.txt 2>/dev/null
+	tail -n 300 /var/log/emerge.log > portage.txt 2>/dev/null
+	ls -la /var/spool/crash /home/chronos/crash > crashes.txt 2>&1
+	lsblk -o NAME,SIZE,FSTYPE,LABEL,PARTLABEL,MOUNTPOINT > disks.txt 2>&1
+	{ lspci -nn 2>/dev/null; lsusb 2>/dev/null; } > devices.txt
+	find . -type f -empty -delete
+	cd "$tmp" && tar -czf "$dir/$name.tar.gz" "$name" && chown chronos:chronos "$dir/$name.tar.gz" 2>/dev/null
+	rm -rf "$tmp"
+	echo "Saved $dir/$name.tar.gz"
+	echo "It can show the names of your files, networks and devices. Look inside before you share it."
+}
+
+case "${1:-}" in
+	'') info ;;
+	report) report ;;
+	*) sed -n '2,4s/^# \{0,1\}//p' "$0" >&2; exit 1 ;;
+esac

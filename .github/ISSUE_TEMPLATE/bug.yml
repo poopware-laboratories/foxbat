@@ -26,3 +26,9 @@ body:
       label: What does `foxbat doctor` say?
       description: If you can get to a terminal. Take out anything private.
       render: text
+  - type: textarea
+    id: info
+    attributes:
+      label: What does `foxbat info` say?
+      description: Or attach the file `foxbat report` saves in Downloads, after looking inside it. Only newer Foxbats have these commands.
+      render: text

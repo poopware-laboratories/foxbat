@@ -7,11 +7,14 @@ foxbat install APP...     get apps: ready-made if there is one, built here if no
 foxbat compile APP...     build apps on this computer
 foxbat remove APP...
 foxbat search WORD
+foxbat list               the apps you picked, from Gentoo and Flathub
 foxbat update             update everything except ChromiumOS
 foxbat kernel             see or change the kernel
 foxbat tune               make.conf for this computer (experimental)
 foxbat doctor             find and repair problems
 foxbat clean              free space
+foxbat info               what this computer is and what it runs
+foxbat report             put that and the logs in Downloads, for a bug report
 U
 }
 cmd=${1:-help}; [ $# = 0 ] || shift
@@ -20,6 +23,12 @@ case $cmd in
 	compile) [ $# -gt 0 ] || { usage; exit 1; }; ex=(); for a; do ex+=("--usepkg-exclude=$a" "--getbinpkg-exclude=$a"); done; root emerge --ask --getbinpkg "${ex[@]}" "$@" ;;
 	remove) [ $# -gt 0 ] || { usage; exit 1; }; root emerge --ask --depclean "$@" ;;
 	search) emerge --search --quiet "$@" ;;
+	list) echo "From Gentoo:"; sed 's/^/  /' /var/lib/portage/world 2>/dev/null
+		if command -v flatpak >/dev/null && [ -n "$(flatpak list --app --columns=application 2>/dev/null)" ]; then
+			echo "From Flathub:"; flatpak list --app --columns=name,application 2>/dev/null | sed 's/^/  /'
+		fi ;;
+	info) exec foxbat-info ;;
+	report) exec foxbat-info report ;;
 	update) root foxbat-update apply "$@" ;;
 	kernel|tune|doctor) exec "foxbat-$cmd" "$@" ;;
 	clean) exec foxbat-doctor clean ;;
