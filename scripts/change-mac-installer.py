@@ -59,7 +59,11 @@ edit("Sources/GravityCore/Models.swift", ("        let lower = name.lowercased()
             return SoftwareDescription(kind: .desktopSway, title: "Built from source",
                 summary: "Made for your Mac’s chip. Can take hours.", symbolName: "desktopcomputer")
         }
-"""))
+"""),
+     # The same thing in words, which aren't the same for root where decimals have commas. All that they say is compared too.
+     (" && changes == other.changes && fingerprint", " && fingerprint"))
+# The recommended one first.
+edit("Sources/GravityCore/InstallerEngine.swift", ("templates.sorted { $0.key < $1.key }", 'templates.sorted { ($0.value.name.contains("Hangar") ? 0 : 1, $0.key) < ($1.value.name.contains("Hangar") ? 0 : 1, $1.key) }'))
 # Foxbat's own logo, so nothing from Gravity's artwork.
 with open("scripts/build-app.sh") as f:
     s = f.read()
