@@ -5,6 +5,8 @@ on:
     inputs:
       from:
         description: The release to start from (the newest for ARM, if empty)
+      publish:
+        description: Also put Foxbat for Macs on this release, such as v26.12.0-mac1, in place of what's there (not the installer, whose checksum is in mac/install.sh)
 permissions:
   contents: read
 jobs:
@@ -96,3 +98,17 @@ jobs:
       - run: bash scripts/build-mac-installer.sh
       - uses: actions/upload-artifact@v4
         with: {name: foxbat-installer, path: "out/mac/installer/*.zip*", compression-level: 0, retention-days: 7}
+  publish:
+    if: inputs.publish != ''
+    needs: [image]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {name: foxbat-mac, path: out}
+      - env: {GH_TOKEN: "${{ github.token }}", TAG: "${{ inputs.publish }}"}
+        run: |
+          cd out && sha256sum -c -- *.sha256
+          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber -- *.zip *.zip.sha256
