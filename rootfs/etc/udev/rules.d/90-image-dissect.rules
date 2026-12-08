@@ -1,0 +1,2 @@
+# Left empty on purpose: this replaces Gentoo's rules of the same name, for systemd's disk images, which Foxbat doesn't use.
+# They need a newer udev than ChromiumOS's, which complained about them on the screen at every start.
