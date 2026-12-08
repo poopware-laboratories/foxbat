@@ -18,7 +18,8 @@ info() {
 	gfx="the processor draws"
 	if grep -q '^LD_LIBRARY_PATH=.*chromeos-gpu' /etc/chrome_dev.conf 2>/dev/null; then gfx="the graphics chip draws"; fi
 	[ ! -e /etc/foxbat/graphics-off ] || gfx="$gfx (the chip was turned off)"
-	gpu=$(for d in /sys/class/drm/card[0-9]; do [ -e "$d/device/driver" ] && basename "$(readlink "$d/device/driver")"; done | sort -u | paste -sd, -)
+	# The graphics driver of each screen; a virtual machine's is behind virtio-pci.
+	gpu=$(for d in /sys/class/drm/card[0-9]; do for l in "$d"/device/virtio*/driver "$d/device/driver"; do [ -e "$l" ] && { basename "$(readlink "$l")"; break; }; done; done | sort -u | paste -sd, -)
 	apps=$(cat /etc/foxbat/apps 2>/dev/null); case "$apps" in ready) apps="ready-made, with Hangar" ;; source) apps="built on this computer" ;; *) apps=unknown ;; esac
 	cat <<I
 Foxbat       $(first /usr/share/foxbat/version || echo unknown)
