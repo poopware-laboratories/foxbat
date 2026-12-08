@@ -84,6 +84,12 @@ new=$(sed -E ${state:+-e "s/(\"PARTITION_NUM_STATE\": \")[0-9]+/\1$(number "$sta
 [ -n "$new" ] && [ "$new" != "$(cat $vars)" ] && printf %s "$new" > $vars.new && mv $vars.new $vars
 [ -n "$state" ] || say "the partition for accounts is missing"
 if [ -n "$esp" ]; then
+	# Files in foxbat/overlay on the EFI partition are copied over the system, at every start. macOS can write there, so a fix or a
+	# way to see more can be tried without installing again (see docs/MAC.md).
+	if [ -d /run/esp/foxbat/overlay ]; then
+		say "copying foxbat/overlay from the EFI partition: $(cd /run/esp/foxbat/overlay && find . -type f | tr '\n' ' ')"
+		cp -r /run/esp/foxbat/overlay/. / || say "copying foxbat/overlay failed"
+	fi
 	# Apple's firmware for Wi-Fi, Bluetooth and the trackpad, which Gravity's installer took from macOS.
 	fw=/run/esp/vendorfw/firmware.cpio
 	if [ -s $fw ] && ! cmp -s $fw /vendorfw/.foxbat; then
@@ -94,11 +100,13 @@ if [ -n "$esp" ]; then
 		/usr/libexec/foxbat/installer/install --set-apps "$(cat /run/esp/foxbat/apps)" && touch /etc/foxbat/apps-set
 	fi
 	umount /run/esp
-	# Outlives this script, which ChromiumOS's start-up replaces.
-	setsid /usr/libexec/foxbat/mac-start-log "$esp" < /dev/null > /dev/null 2>&1 &
 fi
+# What happened up to here is written now; foxbat-mac-start-log.conf goes on writing it while ChromiumOS starts.
+# (A program left running from here didn't: it wrote once, as this hands over, and never again.)
+if [ -n "$esp" ]; then echo "$esp" > /etc/foxbat/esp; else rm -f /etc/foxbat/esp; fi
 if [ ! -e /etc/foxbat/full-size ] && resize2fs "/dev/$me" >/dev/kmsg 2>&1; then touch /etc/foxbat/full-size; fi
 say "handing over to ChromiumOS"
+[ -z "$esp" ] || /usr/libexec/foxbat/mac-start-log "$esp" once
 sync
 umount -l /run /sys /proc
 exec /sbin/init "$@"

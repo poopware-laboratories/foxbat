@@ -1,9 +1,12 @@
 #!/bin/bash
 # On a Mac: writes what happens while Foxbat starts to foxbat/start-log.txt on the EFI partition, which macOS can read,
-# because until Chrome draws, the screen keeps showing the logo whatever happens. mac-init starts it.
-# Usage: mac-start-log PARTITION     (such as nvme0n1p5)
+# because until Chrome draws, the screen keeps showing the logo whatever happens.
+# Usage: mac-start-log PARTITION once     mac-init, just before ChromiumOS starts: keeps the last start's as previous-start-log.txt, and writes this one's
+#        mac-start-log PARTITION          foxbat-mac-start-log.conf, while ChromiumOS starts: writes it again and again for ten minutes
+# (PARTITION is such as nvme0n1p4)
 export PATH=/usr/bin:/usr/sbin:/bin:/sbin
-part=$1 dir=/run/foxbat-esp
+# Not in /run: mac-init lets go of its /run as it hands over, and ChromiumOS mounts its own there, either of which would hide this.
+part=$1 dir=/mnt/foxbat-esp
 write() {
 	mkdir -p $dir && mount -t vfat -o rw,flush "/dev/$part" $dir 2>/dev/null || return
 	mkdir -p $dir/foxbat
@@ -11,7 +14,9 @@ write() {
 		echo "== $(date -u '+%F %T') UTC, $(cut -d' ' -f1 /proc/uptime 2>/dev/null) s after starting ($1)"
 		echo "== programs"; ps -eo pid,stat,etime,args --sort=start_time 2>/dev/null | tail -n 40
 		echo "== kernel"; dmesg 2>/dev/null
-		for f in /var/log/messages /var/log/ui/ui.LATEST /var/log/chrome/chrome /var/log/boot.log; do
+		echo "== screens"; for c in /sys/class/drm/card*-*; do [ -e "$c/status" ] && echo "$c: $(cat "$c/status") $(cat "$c/enabled" 2>/dev/null) $(head -n 1 "$c/modes" 2>/dev/null)"; done
+		echo "== /var/log"; ls -la /var/log /var/log/ui /var/log/chrome 2>&1 | head -n 60
+		for f in /var/log/messages /var/log/ui/ui.LATEST /var/log/chrome/chrome /var/log/boot.log /var/log/session_manager; do
 			[ -s "$f" ] && { echo "== $f"; tail -n 300 "$f"; }
 		done
 	} > $dir/foxbat/start-log.tmp 2>&1
@@ -19,11 +24,15 @@ write() {
 	sync -f $dir/foxbat
 	umount $dir
 }
-# The last start's is kept, for when this one goes well.
-mkdir -p $dir && mount -t vfat -o rw "/dev/$part" $dir 2>/dev/null && { [ -e $dir/foxbat/start-log.txt ] && mv -f $dir/foxbat/start-log.txt $dir/foxbat/previous-start-log.txt; umount $dir; }
+if [ "${2:-}" = once ]; then
+	# The last start's is kept, for when this one goes well.
+	mkdir -p $dir && mount -t vfat -o rw "/dev/$part" $dir 2>/dev/null && { [ -e $dir/foxbat/start-log.txt ] && mv -f $dir/foxbat/start-log.txt $dir/foxbat/previous-start-log.txt; umount $dir; }
+	write "Linux has started; ChromiumOS is next"
+	exit 0
+fi
 # For ten minutes: often at first, as that's when it's most likely to stop, then less.
 for t in 2 3 5 5 5 10 10 10 10 20 20 20 30 30 30 60 60 60 60 60 60 60; do
-	write "still starting"
 	sleep $t
+	write "ChromiumOS is starting"
 done
-write "finished"
+write "finished: ten minutes after starting"

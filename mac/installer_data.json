@@ -5,7 +5,7 @@
       "default_os_name": "Foxbat",
       "boot_object": "m1n1.bin",
       "next_object": "m1n1/boot.bin",
-      "package": "https://github.com/poopware-laboratories/foxbat/releases/download/v26.12.0-mac2/foxbat-26.12.0-mac.zip",
+      "package": "https://github.com/poopware-laboratories/foxbat/releases/download/v26.12.0-mac3/foxbat-26.12.0-mac.zip",
       "supported_boards": [
         "j575c",
         "j604",
@@ -55,7 +55,7 @@
       "default_os_name": "Foxbat",
       "boot_object": "m1n1.bin",
       "next_object": "m1n1/boot.bin",
-      "package": "https://github.com/poopware-laboratories/foxbat/releases/download/v26.12.0-mac2/foxbat-26.12.0-mac.zip",
+      "package": "https://github.com/poopware-laboratories/foxbat/releases/download/v26.12.0-mac3/foxbat-26.12.0-mac.zip",
       "supported_boards": [
         "j575c",
         "j604",
