@@ -227,7 +227,7 @@ def main():
     took = (time.time() - started) / 60
     if shown:
         say(f"the sign-in screen showed after {took:.1f} minutes")
-        vm.wait(r"$^", .5)          # for it to finish drawing
+        vm.wait(r"$^", .5 if kvm else 5)          # for it to finish drawing, which takes minutes when emulated
     else:
         say(f"FAILED: no sign-in screen after {took:.1f} minutes")
     picture("last")
