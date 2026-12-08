@@ -93,7 +93,7 @@ menuentry "Foxbat, without the graphics chip" {
 	start "module_blacklist=gravity foxbat.graphics=off"
 }
 menuentry "Foxbat, showing what happens while it starts" {
-	start "loglevel=7 ignore_loglevel"
+	start "ignore_loglevel earlycon=efifb drm_client_lib.active=log console=drm_log"
 }
 C
 echo ready > $M/esp/foxbat/apps
