@@ -67,3 +67,4 @@ The picture still goes through the firmware's basic screen, not Apple's display 
 - ChromiumOS's sound server can't do that, so `any-page-size` changes its files.
 - `mac-init` runs first. It finds the partitions, makes them full size on the first start, and unpacks Apple's firmware.
 - The firmware's screen has no cursor, so the kernel draws one (`rootfs/usr/src/foxbat/simpledrm-cursor.h`).
+- There's no `flashrom`: it looks for a Chromebook's firmware chip, and on an M4 Mac that stopped Linux as ChromiumOS started. The kernel doesn't let programs reach the hardware directly either (`/dev/mem`).

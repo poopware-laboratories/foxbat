@@ -71,10 +71,14 @@ if "foxbat" not in s:
         s = s.replace(old, new)
     open(f, "w").write(s)
 P
+# Programs can't reach the hardware directly. ChromiumOS's flashrom looked for a Chromebook's firmware chip that way, and an M4 Mac
+# answers with an error the kernel can't recover from, so it restarted (see mac-init). Nothing in Foxbat needs it.
+each -d DEVMEM DEVPORT
 make -s O=$out olddefconfig
 for o in ARCH_APPLE ARM64_PER_PROCESS_PAGE_SIZE ARM64_16K_PAGES NVME_APPLE APPLE_DART HID_DOCKCHANNEL SPI_HID_APPLE_OF TIGON3 PCIE_APPLE USB_DWC3_APPLE DRM_SIMPLEDRM BRCMFMAC MFD_MACSMC EXT4_FS DM_CRYPT VFAT_FS PINCTRL_APPLE_GPIO APPLE_PMGR_PWRSTATE SPMI_APPLE PHY_APPLE_ATC VIRTIO_BLK RUST DRM_GRAVITY SND_SOC_APPLE_SPEAKER_SAFETY SND_SOC_APPLE_MACAUDIO SND_SOC_APPLE_AOP_AUDIO SND_SOC_CS42L84 SND_ALOOP EFI_EARLYCON DRM_CLIENT_LOG; do
 	grep -q "^CONFIG_$o=[ym]" $out/.config || { echo "NOT SET: $o"; bad=1; }
 done
+if grep -q "^CONFIG_DEVMEM=y" $out/.config; then echo "STILL SET: DEVMEM"; bad=1; fi
 [ -z "${bad:-}" ] || exit 1
 [ "${2:-}" = check ] && exit
 make -s O=$out -j"$(nproc)" Image modules apple/t8132-j713.dtb > $out/log 2>&1 || { grep -nE "error|Error" $out/log | head -40; tail -30 $out/log; exit 1; }
