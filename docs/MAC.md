@@ -36,6 +36,15 @@ The **Mac** workflow on GitHub builds the kernel, graphics and speaker protectio
 - Screen brightness can't be changed yet.
 - Probably no camera, Touch ID or external screens.
 
+## If it stops at the logo
+
+The logo stays on the screen until the desktop draws, so it looks the same wherever starting stops. To find where:
+
+1. Hold Esc while it starts. If a menu appears, the Mac got as far as Foxbat's boot loader. If not, it stopped before Linux, in m1n1 or U-Boot.
+2. From the menu, choose **Foxbat, without the graphics chip**. If that starts, the graphics driver is the problem.
+3. Choose **Foxbat, showing what happens while it starts**, to see Linux's messages on the screen.
+4. Each start also writes what happened to `foxbat/start-log.txt` on Foxbat's EFI partition (the start before it is in `previous-start-log.txt`). In macOS, `diskutil list` shows it as an `EFI` partition, probably named `EFI - FOXBA`, just before the Linux ones. Mount it with `sudo diskutil mount disk0sN` (N is its number there), and the log is in the `foxbat` folder of the volume that appears in `/Volumes`.
+
 ## Sound
 
 The kernel keeps the speakers silent unless Gravity's `beatdropd` is watching how hot they get. ChromiumOS plays on a pretend sound card, and `beatdropd` plays that on the speakers, within the limits macOS has for them.

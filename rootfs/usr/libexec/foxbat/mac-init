@@ -76,7 +76,6 @@ new=$(sed -E ${state:+-e "s/(\"PARTITION_NUM_STATE\": \")[0-9]+/\1$(number "$sta
 	${esp:+-e "s/(\"PARTITION_NUM_EFI_SYSTEM\": \")[0-9]+/\1$(number "$esp")/g"} -e "s/(\"PARTITION_NUM_ROOT_A\": \")[0-9]+/\1$(number "$me")/g" "$vars")
 [ -n "$new" ] && [ "$new" != "$(cat $vars)" ] && printf %s "$new" > $vars.new && mv $vars.new $vars
 [ -n "$state" ] || say "the partition for accounts is missing"
-if [ ! -e /etc/foxbat/full-size ] && resize2fs "/dev/$me" >/dev/kmsg 2>&1; then touch /etc/foxbat/full-size; fi
 if [ -n "$esp" ]; then
 	# Apple's firmware for Wi-Fi, Bluetooth and the trackpad, which Gravity's installer took from macOS.
 	fw=/run/esp/vendorfw/firmware.cpio
@@ -88,7 +87,11 @@ if [ -n "$esp" ]; then
 		/usr/libexec/foxbat/installer/install --set-apps "$(cat /run/esp/foxbat/apps)" && touch /etc/foxbat/apps-set
 	fi
 	umount /run/esp
+	# Outlives this script, which ChromiumOS's start-up replaces.
+	setsid /usr/libexec/foxbat/mac-start-log "$esp" < /dev/null > /dev/null 2>&1 &
 fi
+if [ ! -e /etc/foxbat/full-size ] && resize2fs "/dev/$me" >/dev/kmsg 2>&1; then touch /etc/foxbat/full-size; fi
+say "handing over to ChromiumOS"
 sync
 umount -l /run /sys /proc
 exec /sbin/init "$@"

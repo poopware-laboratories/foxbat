@@ -1,0 +1,29 @@
+#!/bin/bash
+# On a Mac: writes what happens while Foxbat starts to foxbat/start-log.txt on the EFI partition, which macOS can read,
+# because until Chrome draws, the screen keeps showing the logo whatever happens. mac-init starts it.
+# Usage: mac-start-log PARTITION     (such as nvme0n1p5)
+export PATH=/usr/bin:/usr/sbin:/bin:/sbin
+part=$1 dir=/run/foxbat-esp
+write() {
+	mkdir -p $dir && mount -t vfat -o rw,flush "/dev/$part" $dir 2>/dev/null || return
+	mkdir -p $dir/foxbat
+	{
+		echo "== $(date -u '+%F %T') UTC, $(cut -d' ' -f1 /proc/uptime 2>/dev/null) s after starting ($1)"
+		echo "== programs"; ps -eo pid,stat,etime,args --sort=start_time 2>/dev/null | tail -n 40
+		echo "== kernel"; dmesg 2>/dev/null
+		for f in /var/log/messages /var/log/ui/ui.LATEST /var/log/chrome/chrome /var/log/boot.log; do
+			[ -s "$f" ] && { echo "== $f"; tail -n 300 "$f"; }
+		done
+	} > $dir/foxbat/start-log.tmp 2>&1
+	mv -f $dir/foxbat/start-log.tmp $dir/foxbat/start-log.txt
+	sync -f $dir/foxbat
+	umount $dir
+}
+# The last start's is kept, for when this one goes well.
+mkdir -p $dir && mount -t vfat -o rw "/dev/$part" $dir 2>/dev/null && { [ -e $dir/foxbat/start-log.txt ] && mv -f $dir/foxbat/start-log.txt $dir/foxbat/previous-start-log.txt; umount $dir; }
+# For ten minutes: often at first, as that's when it's most likely to stop, then less.
+for t in 2 3 5 5 5 10 10 10 10 20 20 20 30 30 30 60 60 60 60 60 60 60; do
+	write "still starting"
+	sleep $t
+done
+write "finished"

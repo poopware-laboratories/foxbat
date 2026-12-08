@@ -59,7 +59,7 @@ ls $R/lib/modules/$rel/kernel/sound/drivers/snd-aloop.ko* $R/lib/modules/$rel/ke
 echo "== other"
 files=$(for f in $R/usr/bin/cras $R/usr/bin/cras_test_client $R/usr/lib64/libcras.so* $R/usr/lib64/alsa-lib/*cras*; do [ -f "$f" ] && [ ! -L "$f" ] && echo "$f"; done)
 /usr/libexec/foxbat/any-page-size $files
-test -x $R/usr/libexec/foxbat/pages-4k; test -x $R/usr/libexec/foxbat/mac-init; test -x $R/usr/libexec/foxbat/mac-profile; rm -f $R/etc/foxbat/{mac,device}; grep -q pages-4k $R/etc/init/ui.override
+test -x $R/usr/libexec/foxbat/pages-4k; test -x $R/usr/libexec/foxbat/mac-init; test -x $R/usr/libexec/foxbat/mac-start-log; test -x $R/usr/libexec/foxbat/mac-profile; rm -f $R/etc/foxbat/{mac,device}; grep -q pages-4k $R/etc/init/ui.override
 df -h $R | tail -n 1
 fstrim $R || true
 # A program that's still running in there, such as one Portage started, would keep writing to the picture after it's unmounted.
