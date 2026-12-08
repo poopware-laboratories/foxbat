@@ -99,6 +99,10 @@ menuentry "Foxbat, without the graphics chip" {
 menuentry "Foxbat, quietly (restarts if Linux stops)" {
 	start
 }
+# Which entry starts, without a keyboard: foxbat/choice.cfg on this partition, such as "set default=1" (counting from 0). macOS can write it.
+if [ -f /foxbat/choice.cfg ]; then
+	source /foxbat/choice.cfg
+fi
 C
 echo ready > $M/esp/foxbat/apps
 cp -r $M/esp $M/esp-source; echo source > $M/esp-source/foxbat/apps

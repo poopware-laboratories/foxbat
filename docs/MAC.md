@@ -48,6 +48,8 @@ For now, Foxbat's menu shows for 5 seconds at every start, and Linux writes what
 
 Sometimes U-Boot never starts: the logo stays, with no text over it. U-Boot starts the keyboard of an M4 Mac through a helper processor, and waits for it to say it's ready with no time limit, so this is the likely place. [`mac/stage2-no-internal-keyboard.bin`](../mac/stage2-no-internal-keyboard.bin) is `mac/stage2.bin` with one byte of U-Boot changed, so that it leaves that keyboard alone. Linux still uses it, but U-Boot and the menu don't: the menu starts the first entry on its own, and a USB keyboard works in it. To try it, put it in place of `m1n1/boot.bin` on Foxbat's EFI partition, after keeping the old one.
 
+Without a keyboard in the menu, `foxbat/choice.cfg` on the EFI partition chooses the entry: `set default=1` for the second, without the graphics chip; delete the file for the first again.
+
 ## Trying a fix without installing again
 
 At every start, Foxbat copies the files in `foxbat/overlay` on its EFI partition over the system, in the same folders: `foxbat/overlay/usr/libexec/foxbat/mac-start-log` replaces `/usr/libexec/foxbat/mac-start-log`. macOS can write there, so a fix can be tried by mounting the partition (as for the log, above) and copying it in. They're copied again at every start until they're deleted, and the start-up log lists them.
