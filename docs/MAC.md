@@ -44,6 +44,10 @@ For now, Foxbat's menu shows for 5 seconds at every start, and Linux writes what
 - **It stops with the graphics chip, but not without it:** the graphics driver is the problem.
 - **Each start writes what happened to `foxbat/start-log.txt`** on Foxbat's EFI partition, for ten minutes; the start before it is in `previous-start-log.txt`. In macOS, `diskutil list` shows it as an `EFI` partition, probably named `EFI - FOXBA`, just before the Linux ones. Mount it with `sudo diskutil mount disk0sN` (N is its number there), and the log is in the `foxbat` folder of the volume that appears in `/Volumes`.
 
+## If it stops on the logo before the menu
+
+Sometimes U-Boot never starts: the logo stays, with no text over it. U-Boot starts the keyboard of an M4 Mac through a helper processor, and waits for it to say it's ready with no time limit, so this is the likely place. [`mac/stage2-no-internal-keyboard.bin`](../mac/stage2-no-internal-keyboard.bin) is `mac/stage2.bin` with one byte of U-Boot changed, so that it leaves that keyboard alone. Linux still uses it, but U-Boot and the menu don't: the menu starts the first entry on its own, and a USB keyboard works in it. To try it, put it in place of `m1n1/boot.bin` on Foxbat's EFI partition, after keeping the old one.
+
 ## Trying a fix without installing again
 
 At every start, Foxbat copies the files in `foxbat/overlay` on its EFI partition over the system, in the same folders: `foxbat/overlay/usr/libexec/foxbat/mac-start-log` replaces `/usr/libexec/foxbat/mac-start-log`. macOS can write there, so a fix can be tried by mounting the partition (as for the log, above) and copying it in. They're copied again at every start until they're deleted, and the start-up log lists them.
