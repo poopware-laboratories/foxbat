@@ -27,7 +27,8 @@ mkdir -p "$R/usr/foxbat/tmp/mesa-mac" "$R/usr/foxbat/tmp/extra"
 cp -r "$parts/mesa/." "$R/usr/foxbat/tmp/mesa-mac/"; cp -r "$parts/extra/." "$R/usr/foxbat/tmp/extra/"
 in_ bash /usr/foxbat/mac-inside-vm.sh "$rel"
 M=$R/usr/foxbat/tmp/image/mac
-for d in esp esp-source; do mkdir -p "$M/$d/m1n1"; cp "$here/mac/stage2.bin" "$M/$d/m1n1/boot.bin"; done
+# U-Boot as Gravity makes it often never starts on an M4 Mac, waiting for the built-in keyboard (see docs/MAC.md), so for now it leaves that keyboard alone.
+for d in esp esp-source; do mkdir -p "$M/$d/m1n1"; cp "$here/mac/stage2-no-internal-keyboard.bin" "$M/$d/m1n1/boot.bin"; done
 echo "== package"
 for i in "$M"/*.img; do e2fsck -fn "$i"; done
 stat -c '%n %s' "$M"/*.img
