@@ -57,6 +57,9 @@ class VM:
                 return r
 
     def picture(self, path):
+        # A key wakes the screen, which ChromiumOS turns off after a few minutes. Shift does nothing on the sign-in screen.
+        self.command("send-key", keys=[{"type": "qcode", "data": "shift"}])
+        time.sleep(1)
         r = self.command("screendump", filename=path, format="png")
         if "error" in r:
             say("no picture:", r["error"].get("desc"))
@@ -145,19 +148,20 @@ start on startup
 respawn
 script
   tty=/dev/ttyS0; [ -e /dev/ttyAMA0 ] && tty=/dev/ttyAMA0
-  exec setsid -c /bin/bash -i <$tty >$tty 2>&1
+  # -w: without it, setsid starts bash apart and leaves, Upstart starts another, and several read the port at once
+  exec setsid -w -c /bin/bash -i <$tty >$tty 2>&1
 end script
 """,
     "foxbat-test-shown.conf": f"""description "Foxbat's test: says when the sign-in screen shows"
 start on login-prompt-visible
 task
-exec sh -c 'echo "{SHOWN}" > /dev/kmsg'
+exec sh -c 'echo "<3>{SHOWN}" > /dev/kmsg'
 """,
 }
 
 # What's worth knowing about the installed system at the end, whether it worked or not.
 LOOK = [
-    "uptime", "initctl list | grep -v 'start/running' | sort", "ls -la /var/spool/crash /home/chronos/crash 2>/dev/null",
+    "uptime", "initctl status foxbat-test-shown ui", "initctl list | grep -v 'start/running' | sort", "ls -la /var/spool/crash /home/chronos/crash 2>/dev/null",
     "tail -n 60 /var/log/ui/ui.LATEST", "tail -n 80 /var/log/chrome/chrome", "grep -iE 'respawn|terminated|killed' /var/log/messages | tail -n 40",
     "dmesg | grep -iE 'segfault|oops|bug:|error|fail|coredump' | tail -n 60", "ps -eo pid,etime,rss,args --sort=-rss | head -n 25", "df -h / /mnt/stateful_partition",
 ]
