@@ -1,0 +1,28 @@
+name: Publish Mac
+# Puts Foxbat for Macs, made by a run of the Mac workflow, on a new release. Releases here can't be changed once made, so each package gets its own:
+# point mac/installer_data.json at it after. The installer stays where mac/install.sh says, as its checksum is written there.
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: The Mac workflow's run, by the number in its address
+        required: true
+      tag:
+        description: The new release, such as v26.12.0-mac2
+        required: true
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {name: foxbat-mac, path: out, run-id: "${{ inputs.run }}", github-token: "${{ github.token }}"}
+      - env: {GH_TOKEN: "${{ github.token }}", TAG: "${{ inputs.tag }}", RUN: "${{ inputs.run }}"}
+        run: |
+          cd out && sha256sum -c -- *.sha256
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" --jq .head_sha)
+          gh release create "$TAG" -R "$GITHUB_REPOSITORY" --target "$sha" --prerelease --title "Foxbat for Macs ($TAG)" \
+            --notes "Foxbat for M4 Macs, experimental. Install it with the command in docs/MAC.md. Made by run $RUN, from $sha." -- *.zip *.zip.sha256
