@@ -209,7 +209,9 @@ def main():
     if ok:
         # The test's own jobs; and on PCs, the installed system's messages on the serial port too (Arm Foxbats always have them).
         jobs = "".join(f"echo {base64.b64encode(text.encode()).decode()} | base64 -d > /mnt/target/etc/init/{name} && " for name, text in TEST_JOBS.items())
-        ok = vm.do("mkdir -p /mnt/target /mnt/efi && mount /dev/vdb3 /mnt/target && mount /dev/vdb12 /mnt/efi && " + jobs +
+        # ChromiumOS's own login prompt on the serial port, on ARM, would read half of what the test types.
+        getty = "for f in $(grep -lE 'agetty|getty' /mnt/target/etc/init/*.conf); do echo manual > ${f%.conf}.override; echo \"no $f\"; done; "
+        ok = vm.do("mkdir -p /mnt/target /mnt/efi && mount /dev/vdb3 /mnt/target && mount /dev/vdb12 /mnt/efi && " + jobs + getty +
                    ("sed -i 's/console=tty1 /console=tty1 console=ttyS0,115200 /' /mnt/efi/foxbat/grub.cfg && " if arch == "x86_64" else "") + "cat /mnt/efi/foxbat/grub.cfg && "
                    "umount /mnt/target /mnt/efi && sync", 5) == 0
     vm.type("echo o > /proc/sysrq-trigger")        # the installer doesn't answer the power button
