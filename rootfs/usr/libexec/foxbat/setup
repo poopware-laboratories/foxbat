@@ -6,7 +6,6 @@ chmod 755 /usr/bin/foxbat /usr/bin/foxbat-* /usr/libexec/foxbat/*
 gcc -O2 -Wall -o /usr/libexec/foxbat/pointer /usr/src/foxbat/pointer.c
 gcc -O2 -Wall -o /usr/libexec/foxbat/gpu-test /usr/src/foxbat/gpu-test.c
 gcc -O2 -Wall -shared -fPIC -o /usr/libexec/foxbat/vm-graphics.so.new /usr/src/foxbat/vm-graphics.c; mv /usr/libexec/foxbat/vm-graphics.so.new /usr/libexec/foxbat/vm-graphics.so
-gcc -O2 -Wall -Wl,-z,max-page-size=65536 -o /usr/libexec/foxbat/pages-4k /usr/src/foxbat/pages-4k.c
 if ! ls -d /var/db/pkg/chromeos-base/chromiumos-* >/dev/null 2>&1; then     # the ChromiumOS package has these changes already
 # Terminal: Chrome only starts a program called crosh, so make that the Foxbat shell.
 [ -e /usr/bin/crosh.chromiumos ] || mv /usr/bin/crosh /usr/bin/crosh.chromiumos

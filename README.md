@@ -64,7 +64,7 @@ scripts/try-image.sh ~/Downloads/foxbat-26.12.0-aarch64.iso foxbat.qcow2
 |---|---|
 | Virtual machine on an Apple silicon Mac | Yes. In UTM, Foxbat 26.12.0 needs **Display** set to `virtio-gpu-pci`; newer ones don't |
 | PC with Intel or AMD | Experimental |
-| Mac with M1, M2 or M4 | Experimental: see [Foxbat on a Mac](docs/MAC.md) |
+| Mac with Apple silicon, without a virtual machine | No |
 | Other ARM computers | Maybe. Nobody has tried |
 
 You need at least 24 GB of disk space.
@@ -112,6 +112,6 @@ You need at least 24 GB of disk space.
 
 ## Thanks
 
-Foxbat is built on [ChromiumOS](https://www.chromium.org/chromium-os/), [Gentoo](https://www.gentoo.org), [Asahi Linux](https://asahilinux.org), [Gravity Linux](https://github.com/GravityLinux), [Flathub](https://flathub.org) and [Waydroid](https://waydro.id), but isn't affiliated with any of them.
+Foxbat is built on [ChromiumOS](https://www.chromium.org/chromium-os/), [Gentoo](https://www.gentoo.org), [Flathub](https://flathub.org) and [Waydroid](https://waydro.id), but isn't affiliated with any of them.
 
 <div align="center"><sub>Made by Poopware Laboratories. Named after the MiG-25, which was also fast, heavy and put together in a hurry.</sub></div>

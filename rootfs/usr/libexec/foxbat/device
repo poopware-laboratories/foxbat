@@ -1,12 +1,12 @@
 #!/bin/bash
-# Sets Gentoo and the power settings up for the computer Foxbat is on: a Mac, a PC laptop or desktop, or a virtual machine.
+# Sets Gentoo and the power settings up for the computer Foxbat is on: a PC laptop or desktop, or a virtual machine.
 # Does it the first time Foxbat starts there, and when it's moved to another computer. Settings changed after that are left alone.
 #   device [--again]
 me=/etc/foxbat/device
 now=$({ tr '\0' ' ' < /proc/device-tree/compatible; cat /sys/class/dmi/id/{sys_vendor,product_name,chassis_type}; sed -n '/^model name/{p;q;}' /proc/cpuinfo; nproc; } 2>/dev/null | sha256sum | cut -c1-16)
 [ "${1:-}" != --again ] && [ "$(cat $me 2>/dev/null)" = "$now" ] && exit 0
 mkdir -p /etc/foxbat
-# ChromiumOS expects a laptop, but a desktop has no lid to close. (mac-profile does this on Macs.)
+# ChromiumOS expects a laptop, but a desktop has no lid to close.
 if [ ! -e /etc/foxbat/mac ] && [ -r /sys/class/dmi/id/chassis_type ]; then
 	lid=/usr/share/power_manager/board_specific/use_lid; mkdir -p "${lid%/*}"
 	case $(cat /sys/class/dmi/id/chassis_type) in 8|9|10|11|14|30|31|32) rm -f $lid ;; *) echo 0 > $lid ;; esac

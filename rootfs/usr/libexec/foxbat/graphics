@@ -220,7 +220,7 @@ def vm_watch():
 
 
 what = sys.argv[1:] or [""]
-if platform.machine() == "aarch64" and not platform.release().endswith("-foxbat-mac"):
+if platform.machine() == "aarch64":
     if what[0] in ("on", "off"):
         sys.exit(0 if vm_change(what[0]) else 1)
     {"": vm_decide, "started": lambda: open(UP, "w").close(), "signed-in": vm_signed_in, "watch": vm_watch}[what[0]]()

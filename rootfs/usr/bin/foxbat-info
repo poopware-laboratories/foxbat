@@ -34,7 +34,6 @@ Disk         $(df -h --output=avail /usr/foxbat 2>/dev/null | tail -n 1 | tr -d 
 Apps         $apps
 Up for       $(uptime -p 2>/dev/null | sed 's/^up //')
 I
-	[ -s /etc/foxbat/mac ] && echo "Mac          $(paste -sd' ' /etc/foxbat/mac)"
 	return 0
 }
 

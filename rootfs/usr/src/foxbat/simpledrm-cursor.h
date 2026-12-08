@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only
  *
  * A mouse cursor for screens set up by the firmware, which have no cursor of their own. Chrome never draws one itself.
- * Included by simpledrm.c when build-kernel-mac.sh builds Foxbat's kernel.
+ * Included by simpledrm.c, which patch-kernel changes.
  *
  * What the cursor covers is kept in "under". A picture that Chrome draws there first has the cursor taken away, then put back. */
 #include <linux/mutex.h>

@@ -3,11 +3,8 @@
 ## Next
 - [x] aarch64 ISO (see docs/IMAGES.md)
 - [x] App store, and updates (see docs/UPDATES.md)
-- [x] Package for Gravity's and Asahi's installers, with a profile for each Mac (see docs/MAC.md)
-- [x] Command-line installer for Macs (experimental)
 - [x] Choose between Flathub, ready-made and compiled in Hangar
 - [x] Maintenance: updates, kernels, check-up, compiler settings
-- [ ] Try it on the M4 MacBook Air
 - [ ] Choose a licence
 - [x] Test each ISO without a person, up to the sign-in screen (Test workflow, see docs/IMAGES.md)
 - [ ] Go on past the sign-in screen in that test: make an account, open Chromium and Poopterm
