@@ -9,6 +9,8 @@
 - [x] Maintenance: updates, kernels, check-up, compiler settings
 - [ ] Try it on the M4 MacBook Air
 - [ ] Choose a licence
+- [x] Test each ISO without a person, up to the sign-in screen (Test workflow, see docs/IMAGES.md)
+- [ ] Go on past the sign-in screen in that test: make an account, open Chromium and Poopterm
 - [x] Make the GitHub repository public, so computers can update from it
 - [ ] Try the x86-64 ISO on a real PC, and get graphics chips working there
 - [x] GPU graphics (UTM)
