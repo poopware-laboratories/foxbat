@@ -17,6 +17,8 @@ if true; then        # so nothing runs if only half of this arrives
 	else echo "Getting Foxbat's installer"; curl -fL --retry 3 --progress-bar -o "$dir/installer.zip" "$url"; fi
 	[ "$(shasum -a 256 "$dir/installer.zip" | cut -d' ' -f1)" = "$sha" ] || die "The download is damaged. Try again. Nothing was changed."
 	ditto -x -k "$dir/installer.zip" "$dir"
+	# The installer compares sizes as text with its half that runs as root, which writes 245.11 where some countries write 245,11.
+	defaults write com.poopware-laboratories.foxbat.installer AppleLocale en_US
 	demo=
 	for a in "$@"; do [ "$a" != --demo ] || demo=1; done
 	if [ -z "$demo" ]; then
