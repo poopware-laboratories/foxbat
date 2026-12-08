@@ -75,25 +75,29 @@ mods="part_gpt fat ext2 normal linux configfile echo test search search_label pr
 grub-mkimage -O arm64-efi -p /foxbat -o $M/esp/EFI/BOOT/BOOTAA64.EFI $mods
 cp /boot/vmlinuz-$rel $M/esp/foxbat/vmlinuz
 cat > $M/esp/foxbat/grub.cfg <<'C'
-# Hold Esc while starting to see this menu.
-set timeout_style=hidden
-set timeout=1
+# Shown at every start for now, as Foxbat on Macs is new: no key needs holding. (Holding Esc while the Mac starts stops U-Boot instead; "boot" carries on.)
+set timeout_style=menu
+set timeout=5
 search --no-floppy --label FOXBAT --set=system
 probe --set=id --part-uuid ($system)
+# What happens while starting is written on the screen, over the logo, until the desktop draws. If Linux stops with an error, it stays there
+# to be read, instead of the Mac restarting. It's also in foxbat/start-log.txt on this partition (see mac-start-log).
+talk="ignore_loglevel earlycon=efifb keep_bootcon panic=0"
+export talk
 function start {
 	linux /foxbat/vmlinuz root=PARTUUID=$id rw rootwait noresume init=/usr/libexec/foxbat/mac-init cros_efi cros_debug console=tty1 loglevel=4 enforcing=0 arm64.nopauth firmware_class.path=/vendorfw initramfs_async=0 $1
 	if [ -f /vendorfw/firmware.cpio ]; then
 		initrd /vendorfw/firmware.cpio
 	fi
 }
-menuentry "Foxbat" {
-	start
+menuentry "Foxbat, showing what happens while it starts" {
+	start "$talk"
 }
 menuentry "Foxbat, without the graphics chip" {
-	start "module_blacklist=gravity foxbat.graphics=off"
+	start "$talk module_blacklist=gravity foxbat.graphics=off"
 }
-menuentry "Foxbat, showing what happens while it starts" {
-	start "ignore_loglevel earlycon=efifb drm_client_lib.active=log console=drm_log"
+menuentry "Foxbat, quietly (restarts if Linux stops)" {
+	start
 }
 C
 echo ready > $M/esp/foxbat/apps
